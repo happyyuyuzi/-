@@ -9,8 +9,8 @@ type Msg = {
   ts: number;
 };
 
-const WS_URL = 'ws://127.0.0.1:9000';
-const AUTH_TOKEN = 'change-me-token';
+const WS_URL = 'ws://192.168.100.63:9000';
+const AUTH_TOKEN = '3321535932zy';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 function getDB() {
