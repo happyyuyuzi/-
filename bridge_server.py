@@ -7,9 +7,9 @@ import websockets
 import httpx
 
 # ============ 配置 ============
-DSH_API_URL = "http://127.0.0.1:你的DSH端口/api/chat"  # 改成你本地 DSH 的实际接口
+DSH_API_URL = "http://127.0.0.1:你的DSH端口/接口路径"  # 这个先等确认 DSH 接口再填
 WS_PORT = 9000
-AUTH_TOKEN = "你设一个长随机串"  # 手机端连接时校验
+AUTH_TOKEN = "3321535932zy"
 
 # 已连接的手机客户端
 clients = set()
