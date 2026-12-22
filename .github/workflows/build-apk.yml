@@ -33,7 +33,9 @@ jobs:
         run: npx cap sync android
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+  uses: android-actions/setup-android@v3
+  with:
+    packages: 'platform-tools'
 
       - name: Build APK
         run: |
