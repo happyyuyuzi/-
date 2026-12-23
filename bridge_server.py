@@ -1,41 +1,48 @@
 # bridge_server.py
 # 运行环境：Python 3.10+，pip install websockets httpx
 import asyncio
+import base64
+import glob
 import json
+import os
 import re
+import uuid
+import time
 import websockets
 import httpx
 
 # ============ 配置 ============
-DSH_API_URL = "http://127.0.0.1:你的DSH端口/接口路径"  # 这个先等确认 DSH 接口再填
+# 你本地 DSH/大肥鱼接口，未接真实接口前可留占位，先用测试模式
+DSH_API_URL = "http://127.0.0.1:你的DSH端口/api/chat"
 WS_PORT = 9000
 AUTH_TOKEN = "3321535932zy"
 
-# 已连接的手机客户端
-clients = set()
+UPLOAD_DIR = "uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-async def call_dafeiyu(user_message: str) -> str:
-    """调用本地 DSH/大肥鱼，返回完整回复文本。"""
-    async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.post(
-            DSH_API_URL,
-            json={"message": user_message, "session": "mobile"},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("reply", "")
+# 你截图里的大肥鱼语音目录
+VOICE_TTS_DIR = r"C:\Users\宇\Documents\deepseek-harness\default-workspace\surfcore-install\surfcore-0.8.9\state\voice-tts"
+
+clients = set()
+last_user_time = asyncio.get_event_loop().time()
+
+
+async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None) -> str:
+    """
+    目前是测试模式。接真实 DSH 后改这里。
+    """
+    if image_path:
+        return f"我收到图片了：{os.path.basename(image_path)}。这张图看着不错。"
+    if audio_path:
+        return f"我收到语音了：{os.path.basename(audio_path)}。"
+    return f"我听到你说：{user_message}。这是一段测试回复。第二句话在这里。"
+
 
 def split_into_segments(text: str) -> list[str]:
-    """
-    按中英文句末标点 + 换行切分，让大肥鱼一段一段发。
-    保留标点，不丢内容。
-    """
     if not text:
         return []
-    # 在句号/问号/感叹号/换行后切分
     parts = re.split(r'(?<=[。！？.!?\n])', text)
     segments = [p.strip() for p in parts if p.strip()]
-    # 如果某段太长（>120字），再按逗号切一次
     result = []
     for seg in segments:
         if len(seg) > 120:
@@ -45,24 +52,45 @@ def split_into_segments(text: str) -> list[str]:
             result.append(seg)
     return result
 
+
 async def send_segmented(ws, full_reply: str):
-    """把完整回复切成多段，逐段推给手机，模拟真人打字节奏。"""
     segments = split_into_segments(full_reply)
     for i, seg in enumerate(segments):
-        payload = json.dumps({
+        await ws.send(json.dumps({
             "type": "message",
             "from": "dafeiyu",
             "text": seg,
             "index": i,
             "total": len(segments),
-        }, ensure_ascii=False)
-        await ws.send(payload)
-        # 段间间隔：短句快一点，长句慢一点
+        }, ensure_ascii=False))
         await asyncio.sleep(0.3 + min(len(seg) * 0.02, 1.2))
 
+
+async def send_latest_audio(ws):
+    """读取 voice-tts 目录最新 mp3，转 Base64 推给手机。"""
+    try:
+        files = sorted(
+            glob.glob(os.path.join(VOICE_TTS_DIR, "*.mp3")),
+            key=os.path.getmtime
+        )
+        if not files:
+            return
+        latest = files[-1]
+        # 只推最近 15 秒内生成的文件，避免重复推旧语音
+        if time.time() - os.path.getmtime(latest) > 15:
+            return
+        with open(latest, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        await ws.send(json.dumps({
+            "type": "audio",
+            "data": b64,
+        }, ensure_ascii=False))
+    except Exception as e:
+        print("[audio error]", e)
+
+
 async def handle_client(ws):
-    """处理单个手机连接。"""
-    # 鉴权
+    global last_user_time
     try:
         auth_msg = await asyncio.wait_for(ws.recv(), timeout=10)
         auth_data = json.loads(auth_msg)
@@ -77,62 +105,87 @@ async def handle_client(ws):
     try:
         async for raw in ws:
             data = json.loads(raw)
-            if data.get("type") == "user_message":
+            msg_type = data.get("type")
+
+            if msg_type == "user_message":
+                last_user_time = asyncio.get_event_loop().time()
                 user_text = data.get("text", "").strip()
                 if not user_text:
                     continue
-                # 先回一个“正在思考”的占位（可选）
-                await ws.send(json.dumps({
-                    "type": "typing",
-                    "from": "dafeiyu",
-                }, ensure_ascii=False))
-                # 调大肥鱼
+                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 reply = await call_dafeiyu(user_text)
-                # 分段推回
                 await send_segmented(ws, reply)
+                await send_latest_audio(ws)
+
+            elif msg_type == "image":
+                last_user_time = asyncio.get_event_loop().time()
+                data_url = data.get("data", "")
+                if "," in data_url:
+                    data_url = data_url.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(data_url)
+                except Exception:
+                    continue
+                if len(raw_bytes) > 8 * 1024 * 1024:
+                    await ws.send(json.dumps({"type": "message", "from": "dafeiyu", "text": "图片太大了，限 8MB。"}))
+                    continue
+                fname = f"{uuid.uuid4().hex}.png"
+                path = os.path.join(UPLOAD_DIR, fname)
+                with open(path, "wb") as f:
+                    f.write(raw_bytes)
+
+                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                reply = await call_dafeiyu("", image_path=path)
+                await send_segmented(ws, reply)
+                await send_latest_audio(ws)
+
+            elif msg_type == "audio":
+                last_user_time = asyncio.get_event_loop().time()
+                data_url = data.get("data", "")
+                if "," in data_url:
+                    data_url = data_url.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(data_url)
+                except Exception:
+                    continue
+                fname = f"{uuid.uuid4().hex}.webm"
+                path = os.path.join(UPLOAD_DIR, fname)
+                with open(path, "wb") as f:
+                    f.write(raw_bytes)
+                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                reply = await call_dafeiyu("", audio_path=path)
+                await send_segmented(ws, reply)
+                await send_latest_audio(ws)
+
     except websockets.ConnectionClosed:
         pass
     finally:
         clients.discard(ws)
 
+
 async def proactive_sender():
-    """
-    主动消息触发器。
-    每 60 秒检查一次：如果距离上次用户消息超过 N 分钟，主动发一条。
-    你可以改成自己想要的触发条件（时间点、随机间隔等）。
-    """
-    last_user_time = asyncio.get_event_loop().time()
-    # 这里用一个简单的全局变量记录；生产环境建议用文件或数据库
-    # 为了简洁，下面用模块级变量
+    global last_user_time
     while True:
         await asyncio.sleep(60)
-        # 如果没有任何客户端连接，跳过
         if not clients:
             continue
-        # 示例条件：距离上次用户消息超过 30 分钟，且当前是白天
         now = asyncio.get_event_loop().time()
         if now - last_user_time > 1800:
-            # 让大肥鱼生成一条主动消息（可以固定，也可以调 DSH 生成）
             proactive_text = "在干嘛呢？好久没说话了。"
-            segments = split_into_segments(proactive_text)
             for ws in list(clients):
                 try:
-                    for seg in segments:
-                        await ws.send(json.dumps({
-                            "type": "message",
-                            "from": "dafeiyu",
-                            "text": seg,
-                            "proactive": True,
-                        }, ensure_ascii=False))
-                        await asyncio.sleep(0.5)
+                    await send_segmented(ws, proactive_text)
                 except Exception:
                     clients.discard(ws)
-            last_user_time = now  # 重置，避免刷屏
+            last_user_time = now
+
 
 async def main():
+    print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
     async with websockets.serve(handle_client, "0.0.0.0", WS_PORT):
         asyncio.create_task(proactive_sender())
-        await asyncio.Future()  # 永久运行
+        await asyncio.Future()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

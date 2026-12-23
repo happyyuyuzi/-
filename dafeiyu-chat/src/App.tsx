@@ -4,12 +4,15 @@ import { openDB, type IDBPDatabase } from 'idb';
 type Msg = {
   id: number;
   from: 'me' | 'dafeiyu';
-  text: string;
+  kind: 'text' | 'image' | 'audio';
+  text?: string;
+  dataUrl?: string;
   proactive?: boolean;
   ts: number;
 };
 
-const WS_URL = 'ws://192.168.100.63:9000';
+// ====== 改成你的腾讯云地址（先填内网 192.168.100.63:9000，FRP 通了再换公网） ======
+const WS_URL = 'ws://43.142.72.237:9000';
 const AUTH_TOKEN = '3321535932zy';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
@@ -34,6 +37,10 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const [recording, setRecording] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -69,8 +76,22 @@ export default function App() {
           const msg: Msg = {
             id: Date.now() + Math.random(),
             from: data.from === 'me' ? 'me' : 'dafeiyu',
+            kind: data.image ? 'image' : 'text',
             text: data.text,
+            dataUrl: data.image,
             proactive: !!data.proactive,
+            ts: Date.now(),
+          };
+          setTyping(false);
+          setMessages((prev) => [...prev, msg]);
+          const db = await getDB();
+          await db.add('messages', msg);
+        } else if (data.type === 'audio') {
+          const msg: Msg = {
+            id: Date.now() + Math.random(),
+            from: 'dafeiyu',
+            kind: 'audio',
+            dataUrl: `data:audio/mpeg;base64,${data.data}`,
             ts: Date.now(),
           };
           setTyping(false);
@@ -98,20 +119,77 @@ export default function App() {
     reconnectRef.current = window.setTimeout(connect, 3000);
   }
 
-  async function send() {
-    const text = input.trim();
-    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: 'user_message', text }));
-    const msg: Msg = {
-      id: Date.now() + Math.random(),
-      from: 'me',
-      text,
-      ts: Date.now(),
-    };
+  async function persistAndAdd(msg: Msg) {
     setMessages((prev) => [...prev, msg]);
     const db = await getDB();
     await db.add('messages', msg);
+  }
+
+  async function sendText() {
+    const text = input.trim();
+    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: 'user_message', text }));
+    await persistAndAdd({
+      id: Date.now() + Math.random(),
+      from: 'me',
+      kind: 'text',
+      text,
+      ts: Date.now(),
+    });
     setInput('');
+  }
+
+  async function sendImage(file: File) {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result as string;
+      wsRef.current!.send(JSON.stringify({ type: 'image', data: dataUrl }));
+      await persistAndAdd({
+        id: Date.now() + Math.random(),
+        from: 'me',
+        kind: 'image',
+        dataUrl,
+        ts: Date.now(),
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function startRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      chunksRef.current = [];
+      mr.ondataavailable = (e) => chunksRef.current.push(e.data);
+      mr.onstop = async () => {
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const dataUrl = reader.result as string;
+          wsRef.current?.send(JSON.stringify({ type: 'audio', data: dataUrl }));
+          await persistAndAdd({
+            id: Date.now() + Math.random(),
+            from: 'me',
+            kind: 'audio',
+            dataUrl,
+            ts: Date.now(),
+          });
+        };
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      setRecording(true);
+    } catch (e) {
+      alert('麦克风权限被拒绝或设备不支持');
+    }
+  }
+
+  function stopRecording() {
+    mediaRecorderRef.current?.stop();
+    setRecording(false);
   }
 
   return (
@@ -129,12 +207,15 @@ export default function App() {
               padding: '10px 14px',
               borderRadius: 16,
               background: m.from === 'me' ? '#1976d2' : (m.proactive ? '#7b1fa2' : '#333'),
-              whiteSpace: 'pre-wrap',
             }}>
-              {m.proactive && (
-                <div style={{ fontSize: 10, opacity: 0.8, marginBottom: 4 }}>主动消息</div>
+              {m.proactive && <div style={{ fontSize: 10, opacity: 0.8, marginBottom: 4 }}>主动消息</div>}
+              {m.kind === 'text' && <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>}
+              {m.kind === 'image' && m.dataUrl && (
+                <img src={m.dataUrl} alt="img" style={{ maxWidth: '100%', borderRadius: 8 }} />
               )}
-              {m.text}
+              {m.kind === 'audio' && m.dataUrl && (
+                <audio controls src={m.dataUrl} style={{ maxWidth: '100%' }} />
+              )}
             </div>
           </div>
         ))}
@@ -145,23 +226,41 @@ export default function App() {
         )}
       </div>
 
-      <div style={{ padding: 8, background: '#1f1f1f', display: 'flex', gap: 8 }}>
+      <div style={{ padding: 8, background: '#1f1f1f', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button onClick={() => fileRef.current?.click()} style={btnStyle}>图</button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) sendImage(f);
+            e.target.value = '';
+          }}
+        />
+        <button onClick={recording ? stopRecording : startRecording} style={btnStyle}>
+          {recording ? '停' : '麦'}
+        </button>
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && send()}
+          onKeyDown={(e) => e.key === 'Enter' && sendText()}
           placeholder={connected ? '说点什么...' : '连接中...'}
           disabled={!connected}
           style={{ flex: 1, padding: '10px 14px', borderRadius: 24, border: '1px solid #444', background: '#2a2a2a', color: '#fff', outline: 'none' }}
         />
-        <button
-          onClick={send}
-          disabled={!connected}
-          style={{ padding: '0 18px', borderRadius: 24, border: 'none', background: '#1976d2', color: '#fff', fontWeight: 'bold' }}
-        >
-          发送
-        </button>
+        <button onClick={sendText} disabled={!connected} style={btnStyle}>发送</button>
       </div>
     </div>
   );
 }
+
+const btnStyle: React.CSSProperties = {
+  padding: '10px 14px',
+  borderRadius: 20,
+  border: 'none',
+  background: '#1976d2',
+  color: '#fff',
+  fontWeight: 'bold',
+};

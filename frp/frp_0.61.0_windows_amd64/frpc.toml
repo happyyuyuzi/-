@@ -1,0 +1,10 @@
+serverAddr = "43.142.72.237"
+serverPort = 7000
+auth.token = "yuyuaiyuyu"
+
+[[proxies]]
+name = "dafeiyu-ws"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 9000
+remotePort = 9000
