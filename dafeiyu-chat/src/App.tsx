@@ -11,7 +11,6 @@ type Msg = {
   ts: number;
 };
 
-// ====== 改成你的腾讯云地址（先填内网 192.168.100.63:9000，FRP 通了再换公网） ======
 const WS_URL = 'ws://43.142.72.237:9000';
 const AUTH_TOKEN = '3321535932zy';
 
@@ -34,6 +33,10 @@ export default function App() {
   const [input, setInput] = useState('');
   const [connected, setConnected] = useState(false);
   const [typing, setTyping] = useState(false);
+  const [statusText, setStatusText] = useState('准备连接...');
+  const [lastError, setLastError] = useState('');
+  const [showDiag, setShowDiag] = useState(true);
+
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -44,10 +47,14 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const db = await getDB();
-      const all = (await db.getAll('messages')) as Msg[];
-      all.sort((a, b) => a.ts - b.ts);
-      setMessages(all);
+      try {
+        const db = await getDB();
+        const all = (await db.getAll('messages')) as Msg[];
+        all.sort((a, b) => a.ts - b.ts);
+        setMessages(all);
+      } catch (e) {
+        console.error('DB load failed', e);
+      }
     })();
     connect();
     return () => {
@@ -60,55 +67,85 @@ export default function App() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, typing]);
 
+  function setErr(msg: string) {
+    setLastError(msg);
+    console.error(msg);
+  }
+
   function connect() {
+    setStatusText(`正在连接 ${WS_URL} ...`);
     try {
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
 
       ws.onopen = () => {
         setConnected(true);
+        setStatusText('WebSocket 已打开，正在鉴权...');
+        setLastError('');
         ws.send(JSON.stringify({ token: AUTH_TOKEN }));
+        setStatusText('鉴权消息已发送，等待服务端响应...');
       };
 
       ws.onmessage = async (ev) => {
-        const data = JSON.parse(ev.data);
-        if (data.type === 'message') {
-          const msg: Msg = {
-            id: Date.now() + Math.random(),
-            from: data.from === 'me' ? 'me' : 'dafeiyu',
-            kind: data.image ? 'image' : 'text',
-            text: data.text,
-            dataUrl: data.image,
-            proactive: !!data.proactive,
-            ts: Date.now(),
-          };
-          setTyping(false);
-          setMessages((prev) => [...prev, msg]);
-          const db = await getDB();
-          await db.add('messages', msg);
-        } else if (data.type === 'audio') {
-          const msg: Msg = {
-            id: Date.now() + Math.random(),
-            from: 'dafeiyu',
-            kind: 'audio',
-            dataUrl: `data:audio/mpeg;base64,${data.data}`,
-            ts: Date.now(),
-          };
-          setTyping(false);
-          setMessages((prev) => [...prev, msg]);
-          const db = await getDB();
-          await db.add('messages', msg);
-        } else if (data.type === 'typing') {
-          setTyping(true);
+        try {
+          const data = JSON.parse(ev.data);
+          if (data.type === 'message') {
+            const msg: Msg = {
+              id: Date.now() + Math.random(),
+              from: data.from === 'me' ? 'me' : 'dafeiyu',
+              kind: data.image ? 'image' : 'text',
+              text: data.text,
+              dataUrl: data.image,
+              proactive: !!data.proactive,
+              ts: Date.now(),
+            };
+            setTyping(false);
+            setStatusText('在线');
+            setMessages((prev) => [...prev, msg]);
+            const db = await getDB();
+            await db.add('messages', msg);
+          } else if (data.type === 'audio') {
+            const msg: Msg = {
+              id: Date.now() + Math.random(),
+              from: 'dafeiyu',
+              kind: 'audio',
+              dataUrl: `data:audio/mpeg;base64,${data.data}`,
+              ts: Date.now(),
+            };
+            setTyping(false);
+            setStatusText('在线');
+            setMessages((prev) => [...prev, msg]);
+            const db = await getDB();
+            await db.add('messages', msg);
+          } else if (data.type === 'typing') {
+            setTyping(true);
+            setStatusText('大肥鱼正在输入...');
+          }
+        } catch (e) {
+          setErr(`消息解析失败: ${String(e)}`);
         }
       };
 
-      ws.onclose = () => scheduleReconnect();
-      ws.onerror = () => {
+      ws.onclose = (ev) => {
         setConnected(false);
+        setStatusText(`连接已关闭 (code=${ev.code}, reason=${ev.reason || '无'})`);
+        if (ev.code === 4001) {
+          setErr('鉴权失败：token 不匹配，或服务端拒绝了连接');
+        } else if (ev.code !== 1000) {
+          setErr(`WebSocket 关闭 code=${ev.code}`);
+        }
+        scheduleReconnect();
+      };
+
+      ws.onerror = (e) => {
+        setConnected(false);
+        setErr('WebSocket 连接错误：可能明文 ws 被拦截、服务器不可达、或地址错误');
+        console.error('WS error', e);
         ws.close();
       };
-    } catch {
+    } catch (e) {
+      setConnected(false);
+      setErr(`创建 WebSocket 失败: ${String(e)}`);
       scheduleReconnect();
     }
   }
@@ -116,7 +153,10 @@ export default function App() {
   function scheduleReconnect() {
     setConnected(false);
     if (reconnectRef.current) window.clearTimeout(reconnectRef.current);
-    reconnectRef.current = window.setTimeout(connect, 3000);
+    reconnectRef.current = window.setTimeout(() => {
+      setStatusText('重连中...');
+      connect();
+    }, 3000);
   }
 
   async function persistAndAdd(msg: Msg) {
@@ -127,7 +167,10 @@ export default function App() {
 
   async function sendText() {
     const text = input.trim();
-    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setErr('不能发送：WebSocket 未连接');
+      return;
+    }
     wsRef.current.send(JSON.stringify({ type: 'user_message', text }));
     await persistAndAdd({
       id: Date.now() + Math.random(),
@@ -140,7 +183,10 @@ export default function App() {
   }
 
   async function sendImage(file: File) {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setErr('不能发图：WebSocket 未连接');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = reader.result as string;
@@ -183,6 +229,7 @@ export default function App() {
       mediaRecorderRef.current = mr;
       setRecording(true);
     } catch (e) {
+      setErr(`麦克风失败: ${String(e)}`);
       alert('麦克风权限被拒绝或设备不支持');
     }
   }
@@ -197,7 +244,17 @@ export default function App() {
       <header style={{ padding: 12, background: '#1f1f1f', display: 'flex', alignItems: 'center', gap: 8 }}>
         <strong>大肥鱼</strong>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: connected ? '#4caf50' : '#f44336' }} />
+        <span style={{ fontSize: 12, opacity: 0.8 }}>{statusText}</span>
       </header>
+
+      {showDiag && (
+        <div style={{ background: '#332b00', color: '#ffd54f', padding: '6px 12px', fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <span>{lastError || `诊断：${WS_URL} | token=${AUTH_TOKEN.slice(0, 4)}...`}</span>
+          <button onClick={() => setShowDiag(false)} style={{ background: 'transparent', border: 'none', color: '#ffd54f' }}>
+            隐藏
+          </button>
+        </div>
+      )}
 
       <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
         {messages.map((m) => (
