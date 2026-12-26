@@ -10,6 +10,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.net.wifi.WifiManager;
+import android.os.PowerManager;
 
 import org.json.JSONObject;
 
@@ -45,6 +47,8 @@ public class JingxiService extends Service {
     private volatile long lastMsgAt = 0;
     private int retry = 0;
     private int msgId = 100;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
 
     private final Runnable heartbeat = new Runnable() {
         @Override
@@ -73,10 +77,26 @@ public class JingxiService extends Service {
         isRunning = true;
         createChannels();
         startForeground(NOTIF_ID, buildKeepAliveNotification());
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jingxi:keepalive");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire();
+            }
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "jingxi:wifi");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
         client = new OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(true)
+                .pingInterval(20, TimeUnit.SECONDS)
                 .build();
         connect();
         handler.postDelayed(heartbeat, HEARTBEAT_MS);
@@ -93,11 +113,30 @@ public class JingxiService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        try {
+            Intent svc = new Intent(getApplicationContext(), JingxiService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc);
+            else startService(svc);
+        } catch (Exception ignored) {
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         running = false;
         isRunning = false;
         handler.removeCallbacksAndMessages(null);
         closeSocket();
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Exception ignored) {
+        }
         super.onDestroy();
     }
 

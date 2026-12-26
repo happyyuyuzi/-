@@ -815,7 +815,8 @@ async def ws_heartbeat():
         await asyncio.sleep(15)
         now = time.time()
         for ws in list(clients):
-            if now - client_last_seen.get(ws, now) > 45:
+            timeout = 120.0 if ws in native_clients else 45.0
+            if now - client_last_seen.get(ws, now) > timeout:
                 clients.discard(ws)
                 native_clients.discard(ws)
                 client_last_seen.pop(ws, None)
@@ -838,7 +839,7 @@ async def main():
     print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
     phone_http = await asyncio.start_server(_phone_http, "127.0.0.1", PHONE_CTL_PORT)
     print(f"[bridge] phone control http://127.0.0.1:{PHONE_CTL_PORT}")
-    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT):
+    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT, ping_interval=None):
         asyncio.create_task(proactive_sender())
         asyncio.create_task(session_watcher())
         asyncio.create_task(ws_heartbeat())
