@@ -50,4 +50,20 @@
 [0m[1;34m2026-12-25 22:34:44.296 [I] [client/service.go:287] [e890ec10017d6a5b] login to server success, get run id [e890ec10017d6a5b]
 [0m[1;34m2026-12-25 22:34:44.296 [I] [proxy/proxy_manager.go:173] [e890ec10017d6a5b] proxy added: [dafeiyu-ws]
 [0m[1;34m2026-12-25 22:34:45.721 [I] [client/control.go:168] [e890ec10017d6a5b] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-26 00:20:31.125 [I] [client/service.go:295] [e890ec10017d6a5b] try to connect to server...
+[0m[1;34m2026-12-26 00:20:31.640 [I] [client/service.go:287] [e890ec10017d6a5b] login to server success, get run id [e890ec10017d6a5b]
+[0m[1;34m2026-12-26 00:20:31.642 [I] [proxy/proxy_manager.go:173] [e890ec10017d6a5b] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-26 00:20:31.805 [I] [client/control.go:168] [e890ec10017d6a5b] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-26 12:40:15.009 [I] [client/service.go:295] [e890ec10017d6a5b] try to connect to server...
+[0m[1;33m2026-12-26 12:40:15.024 [W] [client/service.go:298] [e890ec10017d6a5b] connect to server error: dial tcp 43.142.72.237:7000: connectex: A socket operation was attempted to an unreachable network.
+[0m[1;34m2026-12-26 12:40:17.148 [I] [client/service.go:295] [e890ec10017d6a5b] try to connect to server...
+[0m[1;34m2026-12-26 12:40:18.995 [I] [client/service.go:287] [e890ec10017d6a5b] login to server success, get run id [e890ec10017d6a5b]
+[0m[1;34m2026-12-26 12:40:18.996 [I] [proxy/proxy_manager.go:173] [e890ec10017d6a5b] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-26 12:40:20.357 [I] [client/control.go:168] [e890ec10017d6a5b] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-26 12:42:47.497 [I] [client/service.go:295] [e890ec10017d6a5b] try to connect to server...
+[0m[1;33m2026-12-26 12:42:47.499 [W] [client/service.go:298] [e890ec10017d6a5b] connect to server error: dial tcp 43.142.72.237:7000: connectex: A socket operation was attempted to an unreachable network.
+[0m[1;34m2026-12-26 12:42:49.683 [I] [client/service.go:295] [e890ec10017d6a5b] try to connect to server...
+[0m[1;34m2026-12-26 12:42:50.921 [I] [client/service.go:287] [e890ec10017d6a5b] login to server success, get run id [e890ec10017d6a5b]
+[0m[1;34m2026-12-26 12:42:50.922 [I] [proxy/proxy_manager.go:173] [e890ec10017d6a5b] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-26 12:42:51.555 [I] [client/control.go:168] [e890ec10017d6a5b] [dafeiyu-ws] start proxy success
 [0m
