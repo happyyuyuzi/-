@@ -39,7 +39,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          set +e
+          ./gradlew assembleDebug --console=plain > build.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -80 build.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          tail -40 build.log
+          exit $rc
 
       - uses: actions/upload-artifact@v4
         with:
