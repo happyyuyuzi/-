@@ -94,7 +94,7 @@ public class PhoneControlService extends AccessibilityService {
         return getRootInActiveWindow();
     }
 
-    private String screenJson() {
+    private String screenJson() throws Exception {
         AccessibilityNodeInfo root = root();
         JSONObject out = new JSONObject();
         if (root == null) {
