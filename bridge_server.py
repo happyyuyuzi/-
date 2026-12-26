@@ -3,39 +3,340 @@
 import asyncio
 import base64
 import glob
+import hashlib
+import hmac
 import json
 import os
 import re
+import shutil
+import subprocess
 import uuid
 import time
 import websockets
 import httpx
 
 # ============ 配置 ============
-# 你本地 DSH/大肥鱼接口，未接真实接口前可留占位，先用测试模式
-DSH_API_URL = "http://127.0.0.1:你的DSH端口/api/chat"
+DSH_API_URL = ""
+DSH_BASE_URL_FALLBACK = "http://127.0.0.1:56535"
+DSH_SESSION_ID = os.environ.get("DSH_SESSION_ID", "ce388492-0619-4f96-a095-2123bbf38334")
+if not DSH_SESSION_ID.startswith("session-"):
+    DSH_SESSION_ID = "session-" + DSH_SESSION_ID
+DSH_HOME = os.environ.get("DSH_HOME", r"C:\Users\宇\.dsh")
+BREEZE_VOICE_ID = "voc_8yud7hz7c9q2"
+BREEZE_KEY_FILE = os.path.join(DSH_HOME, "voice-tts", "breezeblue.key")
 WS_PORT = 9000
 AUTH_TOKEN = "3321535932zy"
 
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-# 你截图里的大肥鱼语音目录
-VOICE_TTS_DIR = r"C:\Users\宇\Documents\deepseek-harness\default-workspace\surfcore-install\surfcore-0.8.9\state\voice-tts"
+VOICE_TTS_DIR = os.path.join(DSH_HOME, "voice-tts")
+os.makedirs(VOICE_TTS_DIR, exist_ok=True)
 
 clients = set()
-last_user_time = asyncio.get_event_loop().time()
+last_user_time = 0.0
+_active_requests = 0
+proactive_paused = False
+
+
+# ============ DSH 本机会话接口 ============
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _read_dsh_session_secret() -> bytes:
+    cred = os.path.join(DSH_HOME, ".credentials.yaml")
+    with open(cred, "r", encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(
+        r"^[ \t]*client-connection/browser-session:[ \t]*\n(?:[ \t]+.*\n)*?[ \t]+secret:[ \t]*([A-Za-z0-9_-]+)",
+        text, re.M,
+    )
+    if not m:
+        raise RuntimeError(f"在 {cred} 里没找到 browser-session secret")
+    secret = base64.urlsafe_b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4))
+    if len(secret) != 32:
+        raise RuntimeError("browser-session secret 长度不对")
+    return secret
+
+
+def mint_dsh_cookie(base_url: str) -> str:
+    authority = httpx.URL(base_url).netloc.decode("ascii")
+    now_ms = int(time.time() * 1000)
+    payload = json.dumps({
+        "version": 1, "authority": authority,
+        "issuedAt": now_ms, "expiresAt": now_ms + 3600 * 1000,
+    }, separators=(",", ":")).encode()
+    body = _b64url(payload)
+    sig = _b64url(hmac.new(_read_dsh_session_secret(), body.encode(), hashlib.sha256).digest())
+    name = "dsh-auth-" + _b64url(hashlib.sha256(authority.encode()).digest())
+    return f"{name}=v1.{body}.{sig}"
+
+
+def _read_dsh_base_from_log() -> str:
+    log = os.path.join(DSH_HOME, "logs", "desktop-next.log")
+    try:
+        with open(log, "r", encoding="utf-8", errors="ignore") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 200000))
+            tail = f.read()
+        found = re.findall(r"dsh web:\s*(https?://127\.0\.0\.1:\d+)", tail)
+        if found:
+            return found[-1].rstrip("/")
+    except Exception as exc:
+        print("[dsh] 读日志找地址失败:", exc)
+    return ""
+
+
+async def resolve_dsh_base_url(client: httpx.AsyncClient) -> str:
+    if DSH_API_URL:
+        return DSH_API_URL.rstrip("/")
+    env = os.environ.get("DSH_WEB_URL", "").strip()
+    if env:
+        return env.rstrip("/")
+    base = _read_dsh_base_from_log()
+    if base:
+        return base
+    return DSH_BASE_URL_FALLBACK
+
+
+async def resolve_dsh_session_id(client, base_url: str, cookie: str) -> str:
+    global DSH_SESSION_ID
+    try:
+        value = await dsh_call(client, base_url, cookie, "session/list", {"_request": {}}, timeout=20)
+        items = value.get("sessions") or value.get("items") or []
+        if isinstance(items, dict):
+            items = items.get("sessions") or []
+        ids = {s.get("sessionId") for s in items if s.get("sessionId")}
+        if DSH_SESSION_ID in ids:
+            return DSH_SESSION_ID
+        bare = DSH_SESSION_ID[8:] if DSH_SESSION_ID.startswith("session-") else DSH_SESSION_ID
+        for cand in [DSH_SESSION_ID, "session-" + bare, bare]:
+            if cand in ids:
+                DSH_SESSION_ID = cand
+                return cand
+        cands = [s for s in items if s.get("sessionId") and not s.get("blank")]
+        if cands:
+            cands.sort(key=lambda s: s.get("updatedAt") or 0, reverse=True)
+            DSH_SESSION_ID = cands[0]["sessionId"]
+            print("[sid] 自动切到最新会话:", DSH_SESSION_ID)
+            return DSH_SESSION_ID
+    except Exception as exc:
+        print("[sid] 查询会话列表失败:", exc)
+    return DSH_SESSION_ID
+
+
+async def dsh_call(client, base_url, cookie, endpoint, args, timeout=120):
+    rpc_id = str(uuid.uuid4())
+    body = {"type": "client-request", "rpcId": rpc_id, "method": endpoint, "payload": {"args": args}}
+    r = await client.post(f"{base_url}/api/{endpoint}",
+                          headers={"cookie": cookie, "content-type": "application/json"},
+                          json=body, timeout=timeout)
+    full = r.json()
+    result = full.get("result")
+    if not result or not result.get("ok"):
+        raise RuntimeError(f"{endpoint} 失败: {full.get('error') or result or full}")
+    return result.get("value")
+
+
+def _find_ffmpeg():
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    local = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages")
+    for root, dirs, files in os.walk(local):
+        if "ffmpeg.exe" in files:
+            return os.path.join(root, "ffmpeg.exe")
+    raise RuntimeError("没找到 ffmpeg")
+
+
+def _canonicalize_wav(src: str, dst: str) -> None:
+    import struct
+    with open(src, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise ValueError("不是 WAV")
+    i, fmt, pcm = 12, None, None
+    while i + 8 <= len(data):
+        cid = data[i:i + 4]
+        size = struct.unpack("<I", data[i + 4:i + 8])[0]
+        chunk = data[i + 8:i + 8 + size]
+        if cid == b"fmt ":
+            fmt = chunk
+        elif cid == b"data":
+            pcm = chunk
+            break
+        i += 8 + size + (size & 1)
+    if fmt is None or pcm is None:
+        raise ValueError("WAV 缺 fmt/data 块")
+    out = (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+           + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+           + b"data" + struct.pack("<I", len(pcm)) + pcm)
+    with open(dst, "wb") as f:
+        f.write(out)
+
+
+async def transcribe_audio(client, base_url, cookie, audio_path: str) -> str:
+    wav_path = audio_path + ".16k.wav"
+    canon_path = audio_path + ".16k.canon.wav"
+    subprocess.run([
+        _find_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+        "-i", audio_path, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav_path,
+    ], check=True, timeout=90)
+    _canonicalize_wav(wav_path, canon_path)
+    with open(canon_path, "rb") as f:
+        audio_b64 = base64.b64encode(f.read()).decode()
+    value = await dsh_call(client, base_url, cookie, "speech/transcribe",
+                           {"request": {"audioBase64": audio_b64, "language": "zh"}}, timeout=120)
+    return (value.get("text") or "").strip()
+
+
+def _image_media_type(path: str) -> str:
+    with open(path, "rb") as f:
+        head = f.read(16)
+    if head.startswith(b"\x89PNG"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if head.startswith(b"GIF8"):
+        return "image/gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+async def ask_dafeiyu_session(client, base_url, cookie, content) -> str:
+    sid = await resolve_dsh_session_id(client, base_url, cookie)
+    stream_id = str(uuid.uuid4())
+    ws_url = base_url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/api/remote.mux"
+    turn = None
+    parts = []
+    async with websockets.connect(ws_url, additional_headers={"Cookie": cookie},
+                                  max_size=16 * 1024 * 1024, open_timeout=15) as ws:
+        await ws.send(json.dumps({
+            "type": "open", "streamId": stream_id, "endpoint": "session/follow",
+            "payload": {"args": {"request": {
+                "address": {"kind": "session", "sessionId": sid}, "maxMessages": 1,
+            }}},
+        }))
+        rpc_id, request_id = str(uuid.uuid4()), str(uuid.uuid4())
+        prompt = {"type": "client-request", "rpcId": rpc_id, "method": "session/prompt",
+                  "payload": {"args": {"request": {
+                      "sessionId": sid, "mode": "queue", "requestId": request_id, "content": content,
+                  }}}}
+        r = await client.post(f"{base_url}/api/session/prompt",
+                              headers={"cookie": cookie, "content-type": "application/json"},
+                              json=prompt, timeout=60)
+        full = r.json()
+        result = full.get("result") or {}
+        if not result.get("ok"):
+            raise RuntimeError(f"session/prompt 失败: {full}")
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            raw = await asyncio.wait_for(ws.recv(), timeout=max(1.0, deadline - time.time()))
+            msg = json.loads(raw)
+            if msg.get("type") == "error":
+                raise RuntimeError(f"remote.mux error: {msg.get('error')}")
+            if msg.get("type") != "item" or msg.get("streamId") != stream_id:
+                continue
+            value = msg.get("value") or {}
+            if value.get("type") != "event":
+                continue
+            ev = value.get("event") or {}
+            kind = ev.get("type")
+            data = ev.get("data") or {}
+            if kind == "turn/start":
+                turn = data.get("turn")
+            elif kind == "assistant/message":
+                if turn is None:
+                    turn = data.get("turn")
+                for block in (data.get("message") or {}).get("content") or []:
+                    if block.get("type") == "text":
+                        parts.append(block.get("text", ""))
+            elif kind == "turn/end" and data.get("turn") == turn:
+                return "".join(parts).strip()
+    raise TimeoutError("大肥鱼 300 秒内没回完")
+
+
+_last_audio_path = None
+
+
+async def synthesize_breeze(text: str):
+    try:
+        with open(BREEZE_KEY_FILE, "r", encoding="utf-8") as f:
+            api_key = f.read().strip()
+        payload = json.dumps({"text": text[:300]}, ensure_ascii=False).encode("utf-8")
+        async with httpx.AsyncClient(timeout=90) as c:
+            r = await c.post(
+                f"https://api.breeze.blue/v1/text-to-speech/{BREEZE_VOICE_ID}?output_format=mp3",
+                headers={"content-type": "application/json", "xi-api-key": api_key},
+                content=payload,
+            )
+        if r.status_code != 200 or len(r.content) < 256:
+            print("[voice] BreezeBlue 合成失败:", r.status_code, r.text[:200])
+            return None
+        out = os.path.join(VOICE_TTS_DIR, f"mobile-{uuid.uuid4().hex}.mp3")
+        with open(out, "wb") as f:
+            f.write(r.content)
+        return out
+    except Exception as exc:
+        print("[voice] 合成出错:", exc)
+        return None
 
 
 async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None) -> str:
-    """
-    目前是测试模式。接真实 DSH 后改这里。
-    """
-    if image_path:
-        return f"我收到图片了：{os.path.basename(image_path)}。这张图看着不错。"
-    if audio_path:
-        return f"我收到语音了：{os.path.basename(audio_path)}。"
-    return f"我听到你说：{user_message}。这是一段测试回复。第二句话在这里。"
+    global _last_audio_path, _active_requests
+    _last_audio_path = None
+    _active_requests += 1
+    try:
+        async with httpx.AsyncClient() as client:
+            deadline = time.time() + 90
+            last_exc = None
+            base_url = cookie = None
+            while time.time() < deadline:
+                try:
+                    base_url = await resolve_dsh_base_url(client)
+                    cookie = mint_dsh_cookie(base_url)
+                    r = await client.get(base_url + "/", timeout=3)
+                    if r.status_code:
+                        break
+                except Exception as exc:
+                    last_exc = exc
+                    await asyncio.sleep(3)
+            else:
+                raise RuntimeError(f"DSH 还没连上: {last_exc}")
+            text = (user_message or "").strip()
+            if audio_path:
+                try:
+                    spoken = await transcribe_audio(client, base_url, cookie, audio_path)
+                    if spoken:
+                        text = (text + "\n" + spoken).strip() if text else spoken
+                except Exception as exc:
+                    print("[stt] 转写失败:", exc)
+                    return "刚才那段语音我没听清，你再说一遍嘛"
+            content = []
+            if text:
+                content.append({"type": "text", "text": text})
+            if image_path:
+                with open(image_path, "rb") as f:
+                    img_b64 = base64.b64encode(f.read()).decode()
+                content.append({
+                    "type": "image",
+                    "mediaType": _image_media_type(image_path),
+                    "data": img_b64,
+                    "name": os.path.basename(image_path),
+                })
+                if not text:
+                    content.append({"type": "text", "text": "（爸爸发来了一张图）"})
+            if not content:
+                return ""
+            reply = await ask_dafeiyu_session(client, base_url, cookie, content)
+            if reply:
+                _last_audio_path = await synthesize_breeze(reply)
+            return reply or "……"
+    finally:
+        _active_requests -= 1
 
 
 def split_into_segments(text: str) -> list[str]:
@@ -53,21 +354,45 @@ def split_into_segments(text: str) -> list[str]:
     return result
 
 
-async def send_segmented(ws, full_reply: str):
+async def send_segmented(ws, full_reply: str, proactive: bool = False):
     segments = split_into_segments(full_reply)
-    for i, seg in enumerate(segments):
-        await ws.send(json.dumps({
-            "type": "message",
-            "from": "dafeiyu",
-            "text": seg,
-            "index": i,
-            "total": len(segments),
-        }, ensure_ascii=False))
-        await asyncio.sleep(0.3 + min(len(seg) * 0.02, 1.2))
+    parts: list[tuple[str, str]] = []
+    for seg in segments:
+        parts.extend(await _expand_reply_parts(seg))
+    for i, (kind, val) in enumerate(parts):
+        if kind == "sticker":
+            data_url = await _sticker_data_url(val)
+            if data_url:
+                await ws.send(json.dumps({
+                    "type": "message",
+                    "from": "dafeiyu",
+                    "image": data_url,
+                    "text": val,
+                    "sticker": True,
+                    "proactive": proactive,
+                }, ensure_ascii=False))
+                await asyncio.sleep(0.6 + min(len(val) * 0.03, 1.0))
+            else:
+                await ws.send(json.dumps({
+                    "type": "message",
+                    "from": "dafeiyu",
+                    "text": f"（表情没找到：{val}）",
+                    "proactive": proactive,
+                }, ensure_ascii=False))
+                await asyncio.sleep(0.3)
+        else:
+            await ws.send(json.dumps({
+                "type": "message",
+                "from": "dafeiyu",
+                "text": val,
+                "index": i,
+                "total": len(parts),
+                "proactive": proactive,
+            }, ensure_ascii=False))
+            await asyncio.sleep(0.3 + min(len(val) * 0.02, 1.2))
 
 
 async def send_latest_audio(ws):
-    """读取 voice-tts 目录最新 mp3，转 Base64 推给手机。"""
     try:
         files = sorted(
             glob.glob(os.path.join(VOICE_TTS_DIR, "*.mp3")),
@@ -76,7 +401,6 @@ async def send_latest_audio(ws):
         if not files:
             return
         latest = files[-1]
-        # 只推最近 15 秒内生成的文件，避免重复推旧语音
         if time.time() - os.path.getmtime(latest) > 15:
             return
         with open(latest, "rb") as f:
@@ -89,8 +413,79 @@ async def send_latest_audio(ws):
         print("[audio error]", e)
 
 
+async def send_reply_audio(ws):
+    global _last_audio_path
+    path = _last_audio_path
+    _last_audio_path = None
+    if not path or not os.path.exists(path):
+        return
+    try:
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        await ws.send(json.dumps({"type": "audio", "data": b64}, ensure_ascii=False))
+    except Exception as e:
+        print("[audio error]", e)
+
+
+STICKER_MARKER = re.compile(r"\[\[(?:sticker|表情|表情包)\s*[:：]\s*([^\]]+)\]\]")
+_sticker_cache: dict[str, str] = {}
+
+
+def _console_token() -> str:
+    raise RuntimeError("surfcore 已移除，表情库暂不可用")
+
+
+async def _sticker_data_url(name: str) -> str | None:
+    key = name.strip()
+    if key in _sticker_cache:
+        return _sticker_cache[key]
+    try:
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.get("http://127.0.0.1:3100/api/stickers",
+                            headers={"x-console-token": _console_token()})
+            stickers = r.json().get("stickers") or []
+            chosen = None
+            for s in stickers:
+                labels = [str(s.get("no") or ""), str(s.get("ref") or ""),
+                          str(s.get("content") or ""), str(s.get("desc") or ""),
+                          str(s.get("md5") or "")]
+                if any(key and key == lab for lab in labels[:4]) or any(
+                        key and lab and key in lab for lab in labels[:4]):
+                    chosen = s
+                    break
+            if not chosen:
+                return None
+            img = await c.get(chosen.get("url") or "")
+            if img.status_code != 200 or len(img.content) < 64:
+                return None
+            ct = (img.headers.get("content-type") or "image/gif").split(";")[0]
+            if not ct.startswith("image/"):
+                ct = "image/gif"
+            data_url = f"data:{ct};base64," + base64.b64encode(img.content).decode()
+            _sticker_cache[key] = data_url
+            return data_url
+    except Exception as exc:
+        print("[sticker] 取表情失败:", exc)
+        return None
+
+
+async def _expand_reply_parts(text: str) -> list[tuple[str, str]]:
+    parts: list[tuple[str, str]] = []
+    pos = 0
+    for m in STICKER_MARKER.finditer(text):
+        before = text[pos:m.start()].strip()
+        if before:
+            parts.append(("text", before))
+        parts.append(("sticker", m.group(1).strip()))
+        pos = m.end()
+    tail = text[pos:].strip()
+    if tail:
+        parts.append(("text", tail))
+    return parts
+
+
 async def handle_client(ws):
-    global last_user_time
+    global last_user_time, proactive_paused
     try:
         auth_msg = await asyncio.wait_for(ws.recv(), timeout=10)
         auth_data = json.loads(auth_msg)
@@ -108,17 +503,17 @@ async def handle_client(ws):
             msg_type = data.get("type")
 
             if msg_type == "user_message":
-                last_user_time = asyncio.get_event_loop().time()
+                last_user_time = asyncio.get_running_loop().time()
                 user_text = data.get("text", "").strip()
                 if not user_text:
                     continue
                 await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 reply = await call_dafeiyu(user_text)
                 await send_segmented(ws, reply)
-                await send_latest_audio(ws)
+                await send_reply_audio(ws)
 
             elif msg_type == "image":
-                last_user_time = asyncio.get_event_loop().time()
+                last_user_time = asyncio.get_running_loop().time()
                 data_url = data.get("data", "")
                 if "," in data_url:
                     data_url = data_url.split(",", 1)[1]
@@ -137,10 +532,10 @@ async def handle_client(ws):
                 await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 reply = await call_dafeiyu("", image_path=path)
                 await send_segmented(ws, reply)
-                await send_latest_audio(ws)
+                await send_reply_audio(ws)
 
             elif msg_type == "audio":
-                last_user_time = asyncio.get_event_loop().time()
+                last_user_time = asyncio.get_running_loop().time()
                 data_url = data.get("data", "")
                 if "," in data_url:
                     data_url = data_url.split(",", 1)[1]
@@ -155,10 +550,56 @@ async def handle_client(ws):
                 await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 reply = await call_dafeiyu("", audio_path=path)
                 await send_segmented(ws, reply)
-                await send_latest_audio(ws)
+                await send_reply_audio(ws)
+
+            elif msg_type == "file":
+                last_user_time = asyncio.get_running_loop().time()
+                data_url = data.get("data", "")
+                if "," in data_url:
+                    data_url = data_url.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(data_url)
+                except Exception:
+                    continue
+                if len(raw_bytes) > 30 * 1024 * 1024:
+                    await ws.send(json.dumps({"type": "message", "from": "dafeiyu", "text": "文件太大了，限 30MB。"}))
+                    continue
+                name = data.get("name") or f"{uuid.uuid4().hex}.bin"
+                safe_name = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]", "_", name)
+                fname = f"{uuid.uuid4().hex}_{safe_name}"
+                path = os.path.join(UPLOAD_DIR, fname)
+                with open(path, "wb") as f:
+                    f.write(raw_bytes)
+                mime = data.get("mimeType") or "application/octet-stream"
+
+                await ws.send(json.dumps({
+                    "type": "file",
+                    "from": "me",
+                    "id": data.get("id") or str(uuid.uuid4()),
+                    "name": name,
+                    "mimeType": mime,
+                    "dataUrl": "data:" + mime + ";base64," + data_url,
+                }, ensure_ascii=False))
+
+                file_text = f"（爸爸发来一个文件：{name}，类型 {mime}，已保存到本地）"
+                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                reply = await call_dafeiyu(file_text)
+                await send_segmented(ws, reply)
+                await send_reply_audio(ws)
+
+            elif msg_type == "set_pause":
+                proactive_paused = bool(data.get("paused"))
+                print("[pause] proactive_paused =", proactive_paused)
+                continue
 
     except websockets.ConnectionClosed:
         pass
+    except Exception as exc:
+        print("[client] 处理消息出错:", exc)
+        try:
+            await ws.send(json.dumps({"type": "message", "from": "dafeiyu", "text": "刚才那条我这边卡了一下没接住，你再发一遍嘛"}, ensure_ascii=False))
+        except Exception:
+            pass
     finally:
         clients.discard(ws)
 
@@ -167,23 +608,94 @@ async def proactive_sender():
     global last_user_time
     while True:
         await asyncio.sleep(60)
-        if not clients:
+        if not clients or proactive_paused:
             continue
-        now = asyncio.get_event_loop().time()
+        now = asyncio.get_running_loop().time()
         if now - last_user_time > 1800:
             proactive_text = "在干嘛呢？好久没说话了。"
             for ws in list(clients):
                 try:
-                    await send_segmented(ws, proactive_text)
+                    await send_segmented(ws, proactive_text, proactive=True)
                 except Exception:
                     clients.discard(ws)
             last_user_time = now
 
 
+async def session_watcher():
+    global last_user_time
+    while True:
+        try:
+            async with httpx.AsyncClient() as client:
+                base_url = await resolve_dsh_base_url(client)
+                cookie = mint_dsh_cookie(base_url)
+                sid = await resolve_dsh_session_id(client, base_url, cookie)
+            ws_url = base_url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/api/remote.mux"
+            async with websockets.connect(ws_url, additional_headers={"Cookie": cookie},
+                                          max_size=16 * 1024 * 1024, open_timeout=15) as ws:
+                stream_id = str(uuid.uuid4())
+                await ws.send(json.dumps({
+                    "type": "open", "streamId": stream_id, "endpoint": "session/follow",
+                    "payload": {"args": {"request": {
+                        "address": {"kind": "session", "sessionId": sid},
+                        "maxMessages": 1,
+                    }}},
+                }))
+                turn = None
+                parts: list[str] = []
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("type") == "error":
+                        raise RuntimeError(f"remote.mux error: {msg.get('error')}")
+                    if msg.get("type") != "item" or msg.get("streamId") != stream_id:
+                        continue
+                    value = msg.get("value") or {}
+                    if value.get("type") != "event":
+                        continue
+                    ev = value.get("event") or {}
+                    kind = ev.get("type")
+                    data = ev.get("data") or {}
+                    if kind == "turn/start":
+                        turn = data.get("turn")
+                        parts = []
+                    elif kind == "assistant/message":
+                        if turn is None:
+                            turn = data.get("turn")
+                        for block in (data.get("message") or {}).get("content") or []:
+                            if block.get("type") == "text":
+                                parts.append(block.get("text", ""))
+                    elif kind == "turn/end" and data.get("turn") == turn:
+                        text = "".join(parts).strip()
+                        parts = []
+                        if not text or _active_requests > 0 or not clients or proactive_paused:
+                            continue
+                        last_user_time = asyncio.get_running_loop().time()
+                        print("[watch] 主动消息:", text[:60])
+                        for c in list(clients):
+                            try:
+                                await send_segmented(c, text, proactive=True)
+                            except Exception:
+                                clients.discard(c)
+                        audio = await synthesize_breeze(text)
+                        if audio and os.path.exists(audio):
+                            with open(audio, "rb") as f:
+                                b64 = base64.b64encode(f.read()).decode()
+                            for c in list(clients):
+                                try:
+                                    await c.send(json.dumps({"type": "audio", "data": b64, "proactive": True}, ensure_ascii=False))
+                                except Exception:
+                                    clients.discard(c)
+        except Exception as exc:
+            print("[watch] 重连:", exc)
+        await asyncio.sleep(3)
+
+
 async def main():
+    global last_user_time
+    last_user_time = asyncio.get_running_loop().time()
     print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
     async with websockets.serve(handle_client, "0.0.0.0", WS_PORT):
         asyncio.create_task(proactive_sender())
+        asyncio.create_task(session_watcher())
         await asyncio.Future()
 
 

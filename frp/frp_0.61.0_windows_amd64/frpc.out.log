@@ -1,0 +1,53 @@
+[1;34m2026-12-25 16:41:59.984 [I] [sub/root.go:142] start frpc service for config file [D:\yu.project\yu.大肥鱼聊天\frp\frp_0.61.0_windows_amd64\frpc.toml]
+[0m[1;34m2026-12-25 16:42:00.021 [I] [client/service.go:295] try to connect to server...
+[0m[1;34m2026-12-25 16:42:01.028 [I] [client/service.go:287] [cc3ca8a1c7ab4262] login to server success, get run id [cc3ca8a1c7ab4262]
+[0m[1;34m2026-12-25 16:42:01.029 [I] [proxy/proxy_manager.go:173] [cc3ca8a1c7ab4262] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-25 16:42:01.235 [I] [client/control.go:168] [cc3ca8a1c7ab4262] [dafeiyu-ws] start proxy success
+[0m[1;31m2026-12-25 16:48:27.207 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:48:28.130 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:32.297 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:35.989 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:40.439 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:44.039 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:47.626 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:51.283 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:55.938 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:50:59.666 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:03.498 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:07.233 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:11.968 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:15.946 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:20.614 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:24.827 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:30.702 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:37.810 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:45.470 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:50.809 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:51:57.668 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:03.294 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:11.368 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:18.843 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:25.889 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:35.629 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:37.632 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:46.955 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:52:54.602 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;31m2026-12-25 16:53:02.505 [E] [proxy/proxy.go:206] [cc3ca8a1c7ab4262] [dafeiyu-ws] connect to local service [127.0.0.1:9000] error: dial tcp 127.0.0.1:9000: connectex: No connection could be made because the target machine actively refused it.
+[0m[1;34m2026-12-25 16:58:17.576 [I] [client/service.go:295] [cc3ca8a1c7ab4262] try to connect to server...
+[0m[1;33m2026-12-25 16:58:17.578 [W] [client/service.go:298] [cc3ca8a1c7ab4262] connect to server error: dial tcp 43.142.72.237:7000: connectex: A socket operation was attempted to an unreachable host.
+[0m[1;34m2026-12-25 16:58:19.616 [I] [client/service.go:295] [cc3ca8a1c7ab4262] try to connect to server...
+[0m[1;33m2026-12-25 16:58:19.617 [W] [client/service.go:298] [cc3ca8a1c7ab4262] connect to server error: dial tcp 43.142.72.237:7000: connectex: A socket operation was attempted to an unreachable network.
+[0m[1;34m2026-12-25 16:58:24.044 [I] [client/service.go:295] [cc3ca8a1c7ab4262] try to connect to server...
+[0m[1;34m2026-12-25 16:58:25.089 [I] [client/service.go:287] [cc3ca8a1c7ab4262] login to server success, get run id [cc3ca8a1c7ab4262]
+[0m[1;34m2026-12-25 16:58:25.089 [I] [proxy/proxy_manager.go:173] [cc3ca8a1c7ab4262] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-25 16:58:25.496 [I] [client/control.go:168] [cc3ca8a1c7ab4262] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-25 17:28:45.180 [I] [client/service.go:295] [cc3ca8a1c7ab4262] try to connect to server...
+[0m[1;34m2026-12-25 17:28:45.708 [I] [client/service.go:287] [cc3ca8a1c7ab4262] login to server success, get run id [cc3ca8a1c7ab4262]
+[0m[1;34m2026-12-25 17:28:45.709 [I] [proxy/proxy_manager.go:173] [cc3ca8a1c7ab4262] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-25 17:28:45.880 [I] [client/control.go:168] [cc3ca8a1c7ab4262] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-25 22:34:38.265 [I] [sub/root.go:142] start frpc service for config file [D:\yu.project\yu.大肥鱼聊天\frp\frp_0.61.0_windows_amd64\frpc.toml]
+[0m[1;34m2026-12-25 22:34:38.290 [I] [client/service.go:295] try to connect to server...
+[0m[1;34m2026-12-25 22:34:44.296 [I] [client/service.go:287] [e890ec10017d6a5b] login to server success, get run id [e890ec10017d6a5b]
+[0m[1;34m2026-12-25 22:34:44.296 [I] [proxy/proxy_manager.go:173] [e890ec10017d6a5b] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-25 22:34:45.721 [I] [client/control.go:168] [e890ec10017d6a5b] [dafeiyu-ws] start proxy success
+[0m

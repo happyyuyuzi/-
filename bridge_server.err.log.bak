@@ -1,0 +1,42 @@
+D:\yu.project\yu.Â§ßËÇ•È±ºËÅäÂ§©\bridge_server.py:38: DeprecationWarning: There is no current event loop
+  last_user_time = asyncio.get_event_loop().time()
+D:\yu.project\yu.¥Û∑ ”„¡ƒÃÏ\bridge_server.py:38: DeprecationWarning: There is no current event loop
+  last_user_time = asyncio.get_event_loop().time()
+connection handler failed
+Traceback (most recent call last):
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\asyncio\server.py", line 762, in protocol_handler
+    await handler(connection)
+  File "D:\yu.project\yu.¥Û∑ ”„¡ƒÃÏ\bridge_server.py", line 478, in handle_client
+    reply = await call_dafeiyu(user_text)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\yu.project\yu.¥Û∑ ”„¡ƒÃÏ\bridge_server.py", line 298, in call_dafeiyu
+    reply = await ask_dafeiyu_session(client, base_url, cookie, content)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\yu.project\yu.¥Û∑ ”„¡ƒÃÏ\bridge_server.py", line 191, in ask_dafeiyu_session
+    async with websockets.connect(ws_url, additional_headers={"Cookie": cookie},
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\asyncio\client.py", line 576, in __aenter__
+    self.connection = await self
+                      ^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\asyncio\client.py", line 524, in connect
+    connection = await self.open_tcp_connection()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\asyncio\client.py", line 445, in open_tcp_connection
+    _, connection = await loop.create_connection(factory, **kwargs)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py", line 1132, in create_connection
+    raise exceptions[0]
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py", line 1107, in create_connection
+    sock = await self._connect_sock(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\base_events.py", line 1010, in _connect_sock
+    await self.sock_connect(sock, address)
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\proactor_events.py", line 729, in sock_connect
+    return await self._proactor.connect(sock, address)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\windows_events.py", line 803, in _poll
+    value = callback(transferred, key, ov)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\”Ó\AppData\Local\Programs\Python\Python312\Lib\asyncio\windows_events.py", line 599, in finish_connect
+    ov.getresult()
+ConnectionRefusedError: [WinError 1225] ‘∂≥Ãº∆À„ª˙æ‹æ¯Õ¯¬Á¡¨Ω”°£
