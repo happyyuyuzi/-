@@ -1,0 +1,1 @@
+{"body":"后台常驻连接保活升级：彻底修复切到后台/切到别的 App 时连接中断的问题。\n\n- 前台服务加 WakeLock + WifiLock，锁屏/切后台不断连\n- OkHttp 协议级心跳 20s，连接更稳\n- 服务端心跳容错拉长到 120s，不再误杀手机端\n- 服务被划掉后自动重启\n- 手机操控（微信/B站/抖音）在后台也能执行","tag_name":"jingxi-v1.0.3","name":"鲸喜 1.0.3","prerelease":false,"draft":false}

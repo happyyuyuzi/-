@@ -19,7 +19,7 @@ type Msg = {
 
 type Contact = { id: string; name: string; avatar: string };
 type Wallpaper = { id: string; name: string; dataUrl: string; scope: 'main' | 'chat' | 'all' };
-type Reminder = { id: string; text: string; at: number };
+type Reminder = { id: string; text: string; at: number; title?: string };
 type CropDraft = {
   url: string;
   name: string;
@@ -222,11 +222,6 @@ export default function App() {
     const list = (await db.getAll('reminders')) as Reminder[];
     for (const r of list) {
       if (r.at <= now) {
-        try {
-          await LocalNotifications.schedule({
-            notifications: [{ id: Math.floor(Math.random() * 1e9), title: '鲸喜提醒', body: r.text }],
-          });
-        } catch {}
         await db.delete('reminders', r.id);
       }
     }
@@ -288,7 +283,7 @@ export default function App() {
               status: 'sent',
             });
           } else if (data.type === 'reminder') {
-            await addReminder(data.at, data.text);
+            await addReminder(data.at, data.text, data.title);
           } else if (data.type === 'typing') {
             setTyping(true);
           } else if (data.type === 'phone_action') {
@@ -497,11 +492,24 @@ export default function App() {
     setRecording(false);
   }
 
-  async function addReminder(at: number, text: string) {
-    const r: Reminder = { id: `${Date.now()}-${Math.random()}`, at, text };
+  async function addReminder(at: number, text: string, title?: string) {
+    const r: Reminder = { id: `${Date.now()}-${Math.random()}`, at, text, title };
     const db = await getDB();
     await db.put('reminders', r);
     setReminders((prev) => [...prev, r]);
+    try {
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: Math.floor(Math.random() * 1e9),
+          title: title || '游游的闹钟',
+          body: text,
+          sound: 'yuyou_alarm',
+          schedule: { at: new Date(at), allowWhileIdle: true },
+        }],
+      });
+    } catch (e) {
+      pushDiag(`闹钟设置失败: ${String(e)}`);
+    }
   }
 
   async function addWallpaper(dataUrl: string, name: string, scope: 'main' | 'chat' | 'all') {
@@ -881,6 +889,11 @@ export default function App() {
                 </button>
               </div>
               <div className="hint">到点提醒靠系统通知，需要允许通知和精准闹钟。</div>
+              {reminders.length > 0 && (
+                <div className="hint">
+                  {reminders.map((r) => `${new Date(r.at).toLocaleString()} ${r.text}`).join('；')}
+                </div>
+              )}
             </div>
 
             <div className="card">

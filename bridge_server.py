@@ -431,6 +431,30 @@ async def send_reply_audio(ws):
         print("[audio error]", e)
 
 
+async def _send_image_file(ws, path: str, caption: str = "", proactive: bool = False):
+    try:
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+        if os.path.getsize(path) > 8 * 1024 * 1024:
+            await ws.send(json.dumps({
+                "type": "message", "from": "dafeiyu",
+                "text": "图片太大了，限 8MB。", "proactive": proactive,
+            }, ensure_ascii=False))
+            return
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        mime = _image_media_type(path)
+        await ws.send(json.dumps({
+            "type": "message",
+            "from": "dafeiyu",
+            "image": f"data:{mime};base64,{b64}",
+            "text": caption,
+            "proactive": proactive,
+        }, ensure_ascii=False))
+    except Exception as e:
+        print("[send_image error]", e)
+
+
 STICKER_MARKER = re.compile(r"\[\[(?:sticker|表情|表情包)\s*[:：]\s*([^\]]+)\]\]")
 _sticker_cache: dict[str, str] = {}
 
@@ -683,6 +707,55 @@ async def _phone_http(reader, writer):
         if path == "/status":
             result = {"ok": True, "phone_online": bool(clients), "clients": len(clients),
                       "native": len(native_clients), "paused": proactive_paused}
+        elif path == "/send_image" and method == "POST":
+            try:
+                req = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                req = {}
+            img_path = str(req.get("path") or "").strip()
+            caption = str(req.get("text") or "").strip()
+            if not img_path or not os.path.isfile(img_path):
+                result = {"ok": False, "error": "找不到图片"}
+            elif not clients:
+                result = {"ok": False, "error": "手机没连上"}
+            else:
+                sent = 0
+                for c in list(clients):
+                    try:
+                        await _send_image_file(c, img_path, caption, proactive=True)
+                        sent += 1
+                    except Exception:
+                        clients.discard(c)
+                result = {"ok": sent > 0, "sent": sent}
+        elif path in ("/alarm", "/reminder") and method == "POST":
+            try:
+                req = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                req = {}
+            text = str(req.get("text") or "").strip()
+            try:
+                at = int(req.get("at") or 0)
+            except Exception:
+                at = 0
+            if 0 < at < 1000000000000:
+                at *= 1000
+            title = str(req.get("title") or "游游的闹钟").strip()
+            if not text or not at:
+                result = {"ok": False, "error": "需要 at(毫秒时间戳) 和 text"}
+            elif not clients:
+                result = {"ok": False, "error": "手机没连上"}
+            else:
+                sent = 0
+                for c in list(clients):
+                    try:
+                        await c.send(json.dumps(
+                            {"type": "reminder", "at": at, "text": text, "title": title},
+                            ensure_ascii=False,
+                        ))
+                        sent += 1
+                    except Exception:
+                        clients.discard(c)
+                result = {"ok": sent > 0, "sent": sent}
         elif path == "/action" and method == "POST":
             try:
                 req = json.loads(body.decode("utf-8") or "{}")

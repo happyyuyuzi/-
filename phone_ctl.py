@@ -12,6 +12,8 @@
 #   python phone_ctl.py back | home | recents
 import json
 import sys
+import time
+import datetime
 import urllib.request
 
 BASE = "http://127.0.0.1:9001"
@@ -40,6 +42,41 @@ def main():
     if action == "status":
         with urllib.request.urlopen(BASE + "/status", timeout=10) as r:
             print(r.read().decode("utf-8"))
+        return
+    if action == "alarm":
+        params = {}
+        for a in argv[1:]:
+            if "=" in a:
+                k, v = a.split("=", 1)
+                params[k.strip()] = v
+        text = params.get("text", "起床啦爸爸")
+        if "at" in params:
+            at = int(float(params["at"]))
+        elif "in" in params:
+            at = int((time.time() + float(params["in"])) * 1000)
+        elif "time" in params:
+            hh, mm = [int(x) for x in params["time"].split(":")[:2]]
+            now = datetime.datetime.now()
+            when = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if when <= now:
+                when += datetime.timedelta(days=1)
+            at = int(when.timestamp() * 1000)
+        else:
+            at = int((time.time() + 60) * 1000)
+        if at < 1000000000000:
+            at *= 1000
+        body = json.dumps(
+            {"at": at, "text": text, "title": params.get("title", "游游的闹钟")},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            BASE + "/alarm", data=body, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                print(r.read().decode("utf-8"))
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return
     params = {}
     for a in argv[1:]:
