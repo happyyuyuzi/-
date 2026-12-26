@@ -14,6 +14,18 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "PhoneControl")
 public class PhoneControlPlugin extends Plugin {
 
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        MainActivity.isAppVisible = true;
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        MainActivity.isAppVisible = false;
+    }
+
     @PluginMethod
     public void isEnabled(PluginCall call) {
         JSObject r = new JSObject();

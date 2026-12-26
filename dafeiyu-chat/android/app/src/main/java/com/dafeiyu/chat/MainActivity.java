@@ -35,15 +35,4 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        isAppVisible = true;
-    }
-
-    @Override
-    protected void onPause() {
-        isAppVisible = false;
-        super.onPause();
-    }
 }
