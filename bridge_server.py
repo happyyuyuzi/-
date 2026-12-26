@@ -35,6 +35,8 @@ VOICE_TTS_DIR = os.path.join(DSH_HOME, "voice-tts")
 os.makedirs(VOICE_TTS_DIR, exist_ok=True)
 
 clients = set()
+native_clients = set()
+client_last_seen = {}
 pending_phone = {}
 last_user_time = 0.0
 _active_requests = 0
@@ -499,10 +501,17 @@ async def handle_client(ws):
         return
 
     clients.add(ws)
+    if auth_data.get("role") == "native":
+        native_clients.add(ws)
+    client_last_seen[ws] = time.time()
     try:
         async for raw in ws:
+            client_last_seen[ws] = time.time()
             data = json.loads(raw)
             msg_type = data.get("type")
+            if msg_type == "ping":
+                await ws.send(json.dumps({"type": "pong"}))
+                continue
 
             if msg_type == "user_message":
                 last_user_time = asyncio.get_running_loop().time()
@@ -615,11 +624,14 @@ async def handle_client(ws):
             pass
     finally:
         clients.discard(ws)
+        native_clients.discard(ws)
+        client_last_seen.pop(ws, None)
 
 
 async def phone_action(action: str, args: dict | None = None, timeout: float = 20.0) -> dict:
     """把手机控制指令发给在线的鲸喜 App，等它回 phone_result。"""
-    targets = [c for c in list(clients)]
+    native = [c for c in list(clients) if c in native_clients]
+    targets = native or [c for c in list(clients)]
     if not targets:
         return {"ok": False, "error": "手机端鲸喜不在线（App 要开着并连上）"}
     rid = uuid.uuid4().hex[:12]
@@ -669,7 +681,8 @@ async def _phone_http(reader, writer):
         body = await asyncio.wait_for(reader.readexactly(length), timeout=10) if length > 0 else b""
 
         if path == "/status":
-            result = {"ok": True, "phone_online": bool(clients), "clients": len(clients), "paused": proactive_paused}
+            result = {"ok": True, "phone_online": bool(clients), "clients": len(clients),
+                      "native": len(native_clients), "paused": proactive_paused}
         elif path == "/action" and method == "POST":
             try:
                 req = json.loads(body.decode("utf-8") or "{}")
@@ -797,6 +810,28 @@ async def session_watcher():
         await asyncio.sleep(3)
 
 
+async def ws_heartbeat():
+    while True:
+        await asyncio.sleep(15)
+        now = time.time()
+        for ws in list(clients):
+            if now - client_last_seen.get(ws, now) > 45:
+                clients.discard(ws)
+                native_clients.discard(ws)
+                client_last_seen.pop(ws, None)
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+                continue
+            try:
+                await ws.send(json.dumps({"type": "ping"}))
+            except Exception:
+                clients.discard(ws)
+                native_clients.discard(ws)
+                client_last_seen.pop(ws, None)
+
+
 async def main():
     global last_user_time
     last_user_time = asyncio.get_running_loop().time()
@@ -806,6 +841,7 @@ async def main():
     async with websockets.serve(handle_client, "0.0.0.0", WS_PORT):
         asyncio.create_task(proactive_sender())
         asyncio.create_task(session_watcher())
+        asyncio.create_task(ws_heartbeat())
         await asyncio.Future()
 
 

@@ -161,9 +161,17 @@ export default function App() {
       ensureNotifications();
     })();
     connect();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        const w = wsRef.current;
+        if (!w || w.readyState !== WebSocket.OPEN) connect();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     const timer = window.setInterval(checkReminders, 15000);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
       if (reconnectRef.current) window.clearTimeout(reconnectRef.current);
       wsRef.current?.close();
     };
@@ -226,6 +234,7 @@ export default function App() {
   }
 
   function connect() {
+    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) return;
     setStatusText(`正在连接...`);
     try {
       const ws = new WebSocket(WS_URL);
@@ -240,6 +249,12 @@ export default function App() {
       ws.onmessage = async (ev) => {
         try {
           const data = JSON.parse(ev.data);
+          if (data.type === 'ping') {
+            try {
+              ws.send(JSON.stringify({ type: 'pong' }));
+            } catch {}
+            return;
+          }
           if (data.type === 'message') {
             await acceptMsg({
               id: data.id || `${Date.now()}-${Math.random()}`,

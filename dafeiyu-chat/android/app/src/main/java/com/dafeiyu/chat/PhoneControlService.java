@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -302,27 +303,61 @@ public class PhoneControlService extends AccessibilityService {
     private String launchApp(String app) {
         if (app == null || app.trim().isEmpty()) return "{\"ok\":false,\"error\":\"缺少 app\"}";
         String a = app.trim();
-        String pkg = a;
         String lower = a.toLowerCase();
-        if (lower.equals("bilibili") || lower.equals("b站") || a.equals("哔哩哔哩")) {
+        String pkg = "";
+        if (a.contains(".") && !a.contains(" ")) {
+            pkg = a;
+        } else if (lower.equals("bilibili") || lower.equals("b站") || a.contains("哔哩")) {
             pkg = "tv.danmaku.bili";
-        } else if (lower.equals("douyin") || lower.equals("抖音")) {
+        } else if (lower.equals("douyin") || a.contains("抖音")) {
             pkg = "com.ss.android.ugc.aweme";
-        } else if (lower.equals("wechat") || lower.equals("weixin") || lower.equals("微信")) {
+        } else if (lower.equals("wechat") || lower.equals("weixin") || a.contains("微信")) {
             pkg = "com.tencent.mm";
         } else if (lower.equals("qq")) {
             pkg = "com.tencent.mobileqq";
         }
         try {
-            Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+            Intent intent = pkg.isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(pkg);
+            String foundPkg = pkg;
             if (intent == null) {
-                return "{\"ok\":false,\"error\":\"没找到应用: " + pkg + "\"}";
+                try {
+                    Intent main = new Intent(Intent.ACTION_MAIN);
+                    main.addCategory(Intent.CATEGORY_LAUNCHER);
+                    List<ResolveInfo> apps = getPackageManager().queryIntentActivities(main, 0);
+                    String key = lower;
+                    ResolveInfo best = null;
+                    for (ResolveInfo ri : apps) {
+                        CharSequence labelCs = ri.loadLabel(getPackageManager());
+                        String label = labelCs == null ? "" : labelCs.toString().toLowerCase();
+                        String p = ri.activityInfo.packageName;
+                        if (label.equals(key) || p.equalsIgnoreCase(a)) {
+                            best = ri;
+                            break;
+                        }
+                        if (best == null && !label.isEmpty() && (label.contains(key) || key.contains(label))) {
+                            best = ri;
+                        }
+                    }
+                    if (best != null) {
+                        foundPkg = best.activityInfo.packageName;
+                        intent = getPackageManager().getLaunchIntentForPackage(foundPkg);
+                        if (intent == null) {
+                            intent = new Intent(Intent.ACTION_MAIN);
+                            intent.addCategory(Intent.CATEGORY_LAUNCHER);
+                            intent.setClassName(best.activityInfo.packageName, best.activityInfo.name);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (intent == null) {
+                return "{\"ok\":false,\"error\":\"没找到应用: " + a + "\"}";
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
             JSONObject o = ok();
             try {
-                o.put("package", pkg);
+                o.put("package", foundPkg);
             } catch (Exception ignored) {
             }
             return o.toString();
