@@ -1,0 +1,64 @@
+# phone_ctl.py
+# 游游在电脑端控制鲸喜 App 的手机操控通道（本机 127.0.0.1:9001）
+# 用法:
+#   python phone_ctl.py status
+#   python phone_ctl.py screen
+#   python phone_ctl.py tap x=540 y=1200
+#   python phone_ctl.py swipe x1=500 y1=1500 x2=500 y2=500 duration=300
+#   python phone_ctl.py click_text text=推荐
+#   python phone_ctl.py input text=你好
+#   python phone_ctl.py launch app=bilibili        (bilibili / douyin / wechat / qq)
+#   python phone_ctl.py open_url url=https://www.bilibili.com
+#   python phone_ctl.py back | home | recents
+import json
+import sys
+import urllib.request
+
+BASE = "http://127.0.0.1:9001"
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+
+def _parse_val(v: str):
+    if v in ("true", "false"):
+        return v == "true"
+    try:
+        return json.loads(v)
+    except Exception:
+        return v
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        print("用法: python phone_ctl.py status | screen | tap x=.. y=.. | swipe x1=.. y1=.. x2=.. y2=.. | click_text text=.. | input text=.. | launch app=bilibili | open_url url=.. | back | home | recents")
+        return
+    action = argv[0]
+    if action == "status":
+        with urllib.request.urlopen(BASE + "/status", timeout=10) as r:
+            print(r.read().decode("utf-8"))
+        return
+    params = {}
+    for a in argv[1:]:
+        if "=" in a:
+            k, v = a.split("=", 1)
+            params[k.strip()] = _parse_val(v)
+    body = json.dumps({"action": action, "args": params}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        BASE + "/action",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print(r.read().decode("utf-8"))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

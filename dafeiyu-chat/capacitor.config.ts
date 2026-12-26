@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.dafeiyu.chat',
+  appId: 'com.jingxi.chat',
   appName: '鲸喜',
   webDir: 'dist',
   server: {

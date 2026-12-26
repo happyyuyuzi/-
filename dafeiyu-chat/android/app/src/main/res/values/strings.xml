@@ -1,7 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">大肥鱼</string>
-    <string name="title_activity_main">大肥鱼</string>
-    <string name="package_name">com.dafeiyu.chat</string>
-    <string name="custom_url_scheme">com.dafeiyu.chat</string>
+    <string name="app_name">鲸喜</string>
+    <string name="title_activity_main">鲸喜</string>
+    <string name="package_name">com.jingxi.chat</string>
+    <string name="custom_url_scheme">com.jingxi.chat</string>
+    <string name="accessibility_service_description">开启后，游游可以读取当前屏幕上的文字与按钮，帮你打开 App、点击按钮、滑动和输入文字。不用时可在系统设置里关闭。</string>
 </resources>

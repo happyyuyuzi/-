@@ -25,6 +25,7 @@ DSH_HOME = os.environ.get("DSH_HOME", r"C:\Users\宇\.dsh")
 BREEZE_VOICE_ID = "voc_8yud7hz7c9q2"
 BREEZE_KEY_FILE = os.path.join(DSH_HOME, "voice-tts", "breezeblue.key")
 WS_PORT = 9000
+PHONE_CTL_PORT = 9001
 AUTH_TOKEN = "3321535932zy"
 
 UPLOAD_DIR = "uploads"
@@ -34,6 +35,7 @@ VOICE_TTS_DIR = os.path.join(DSH_HOME, "voice-tts")
 os.makedirs(VOICE_TTS_DIR, exist_ok=True)
 
 clients = set()
+pending_phone = {}
 last_user_time = 0.0
 _active_requests = 0
 proactive_paused = False
@@ -592,6 +594,17 @@ async def handle_client(ws):
                 print("[pause] proactive_paused =", proactive_paused)
                 continue
 
+            elif msg_type == "phone_result":
+                rid = data.get("id")
+                fut = pending_phone.get(rid)
+                if fut and not fut.done():
+                    fut.set_result({
+                        "ok": bool(data.get("ok")),
+                        "data": data.get("data"),
+                        "error": data.get("error"),
+                    })
+                continue
+
     except websockets.ConnectionClosed:
         pass
     except Exception as exc:
@@ -602,6 +615,101 @@ async def handle_client(ws):
             pass
     finally:
         clients.discard(ws)
+
+
+async def phone_action(action: str, args: dict | None = None, timeout: float = 20.0) -> dict:
+    """把手机控制指令发给在线的鲸喜 App，等它回 phone_result。"""
+    targets = [c for c in list(clients)]
+    if not targets:
+        return {"ok": False, "error": "手机端鲸喜不在线（App 要开着并连上）"}
+    rid = uuid.uuid4().hex[:12]
+    fut = asyncio.get_running_loop().create_future()
+    pending_phone[rid] = fut
+    payload = {"type": "phone_action", "id": rid, "action": action, "args": args or {}}
+    sent = False
+    for c in targets:
+        try:
+            await c.send(json.dumps(payload, ensure_ascii=False))
+            sent = True
+        except Exception:
+            clients.discard(c)
+    if not sent:
+        pending_phone.pop(rid, None)
+        return {"ok": False, "error": "发送到手机失败"}
+    try:
+        res = await asyncio.wait_for(fut, timeout=timeout)
+        return res
+    except asyncio.TimeoutError:
+        return {"ok": False, "error": f"手机 {timeout:.0f} 秒内没回（App 可能切走了，或无障碍没开）"}
+    finally:
+        pending_phone.pop(rid, None)
+
+
+async def _phone_http(reader, writer):
+    """本机 HTTP 小通道：127.0.0.1:9001/status 和 /action，给游游的电脑端脚本用。"""
+    try:
+        line = await asyncio.wait_for(reader.readline(), timeout=10)
+        if not line:
+            return
+        parts = line.decode("utf-8", "ignore").split()
+        if len(parts) < 2:
+            return
+        method, path = parts[0].upper(), parts[1].split("?")[0]
+        headers = {}
+        while True:
+            h = await asyncio.wait_for(reader.readline(), timeout=10)
+            if h in (b"\r\n", b"\n", b""):
+                break
+            k, _, v = h.decode("utf-8", "ignore").partition(":")
+            headers[k.strip().lower()] = v.strip()
+        try:
+            length = int(headers.get("content-length") or 0)
+        except ValueError:
+            length = 0
+        body = await asyncio.wait_for(reader.readexactly(length), timeout=10) if length > 0 else b""
+
+        if path == "/status":
+            result = {"ok": True, "phone_online": bool(clients), "clients": len(clients), "paused": proactive_paused}
+        elif path == "/action" and method == "POST":
+            try:
+                req = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                req = {}
+            action = str(req.get("action") or "").strip()
+            args = req.get("args") if isinstance(req.get("args"), dict) else {}
+            if not action:
+                result = {"ok": False, "error": "缺少 action"}
+            else:
+                result = await phone_action(action, args)
+        else:
+            result = {"ok": False, "error": "not found"}
+
+        data = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        head = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: application/json; charset=utf-8\r\n"
+            f"Content-Length: {len(data)}\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("utf-8")
+        writer.write(head + data)
+        await writer.drain()
+    except Exception as exc:
+        try:
+            data = json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8")
+            writer.write(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n"
+                + f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode()
+                + data
+            )
+            await writer.drain()
+        except Exception:
+            pass
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            pass
 
 
 async def proactive_sender():
@@ -693,6 +801,8 @@ async def main():
     global last_user_time
     last_user_time = asyncio.get_running_loop().time()
     print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
+    phone_http = await asyncio.start_server(_phone_http, "127.0.0.1", PHONE_CTL_PORT)
+    print(f"[bridge] phone control http://127.0.0.1:{PHONE_CTL_PORT}")
     async with websockets.serve(handle_client, "0.0.0.0", WS_PORT):
         asyncio.create_task(proactive_sender())
         asyncio.create_task(session_watcher())

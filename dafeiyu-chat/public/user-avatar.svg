@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe7c7"/>
+      <stop offset="1" stop-color="#ffc9a3"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="60" fill="url(#g)"/>
+  <circle cx="60" cy="48" r="21" fill="#fff5e8"/>
+  <path d="M20 120c2-27 18-42 40-42s38 15 40 42z" fill="#5b7fa8"/>
+  <text x="60" y="58" font-size="26" font-weight="700" text-anchor="middle" fill="#e58a58">宇</text>
+</svg>
