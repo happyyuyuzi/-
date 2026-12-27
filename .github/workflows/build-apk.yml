@@ -50,7 +50,14 @@ jobs:
           tail -40 build.log
           exit $rc
 
+      - name: Rename APK
+        run: |
+          VERSION=$(grep -E 'versionName "[^"]+"' android/app/build.gradle | head -1 | sed -E 's/.*versionName "([^"]+)".*/\1/')
+          APK_NAME="jingxi-${VERSION}.apk"
+          cp "android/app/build/outputs/apk/debug/app-debug.apk" "android/app/build/outputs/apk/debug/${APK_NAME}"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: dafeiyu-chat/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.APK_NAME }}
+          path: dafeiyu-chat/android/app/build/outputs/apk/debug/${{ env.APK_NAME }}

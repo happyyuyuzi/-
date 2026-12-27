@@ -251,8 +251,8 @@ public class JingxiService extends Service {
             if ("reminder".equals(type)) {
                 long at = data.optLong("at", 0);
                 String title = data.optString("title", "游游的闹钟");
-                String text = data.optString("text", "");
-                if (at > 0 && !text.isEmpty()) scheduleAlarm(getApplicationContext(), at, title, text);
+                String remText = data.optString("text", "");
+                if (at > 0 && !remText.isEmpty()) scheduleAlarm(getApplicationContext(), at, title, remText);
                 return;
             }
             if ("phone_action".equals(type)) {
