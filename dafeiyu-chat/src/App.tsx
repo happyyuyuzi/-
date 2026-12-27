@@ -497,19 +497,6 @@ export default function App() {
     const db = await getDB();
     await db.put('reminders', r);
     setReminders((prev) => [...prev, r]);
-    try {
-      await LocalNotifications.schedule({
-        notifications: [{
-          id: Math.floor(Math.random() * 1e9),
-          title: title || '游游的闹钟',
-          body: text,
-          sound: 'yuyou_alarm',
-          schedule: { at: new Date(at), allowWhileIdle: true },
-        }],
-      });
-    } catch (e) {
-      pushDiag(`闹钟设置失败: ${String(e)}`);
-    }
   }
 
   async function addWallpaper(dataUrl: string, name: string, scope: 'main' | 'chat' | 'all') {

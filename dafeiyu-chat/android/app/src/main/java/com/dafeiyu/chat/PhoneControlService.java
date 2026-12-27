@@ -11,6 +11,7 @@ import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -92,7 +93,22 @@ public class PhoneControlService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo root() {
-        return getRootInActiveWindow();
+        AccessibilityNodeInfo r = getRootInActiveWindow();
+        if (r != null) return r;
+        try {
+            List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) {
+                for (AccessibilityWindowInfo w : wins) {
+                    try {
+                        AccessibilityNodeInfo wr = w.getRoot();
+                        if (wr != null) return wr;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String screenJson() throws Exception {

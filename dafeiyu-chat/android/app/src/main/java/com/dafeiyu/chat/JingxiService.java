@@ -1,10 +1,12 @@
 package com.dafeiyu.chat;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
@@ -42,6 +44,7 @@ public class JingxiService extends Service {
     private OkHttpClient client;
     private volatile WebSocket ws;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newCachedThreadPool();
     private volatile boolean running = false;
     private volatile boolean reconnectScheduled = false;
     private volatile long lastMsgAt = 0;
@@ -128,6 +131,7 @@ public class JingxiService extends Service {
         running = false;
         isRunning = false;
         handler.removeCallbacksAndMessages(null);
+        executor.shutdownNow();
         closeSocket();
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -244,11 +248,18 @@ public class JingxiService extends Service {
                 return;
             }
             if ("pong".equals(type)) return;
+            if ("reminder".equals(type)) {
+                long at = data.optLong("at", 0);
+                String title = data.optString("title", "游游的闹钟");
+                String text = data.optString("text", "");
+                if (at > 0 && !text.isEmpty()) scheduleAlarm(getApplicationContext(), at, title, text);
+                return;
+            }
             if ("phone_action".equals(type)) {
                 final String action = data.optString("action");
                 final JSONObject args = data.optJSONObject("args");
                 final String id = data.optString("id");
-                handler.post(() -> {
+                executor.execute(() -> {
                     String resultJson;
                     try {
                         resultJson = PhoneControlService.execute(action, args == null ? new JSONObject() : args);
@@ -286,6 +297,32 @@ public class JingxiService extends Service {
                     content = "message".equals(type) ? "给你发来一条消息" : "给你发来一条语音";
                 }
                 showMessageNotification(content);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void scheduleAlarm(Context ctx, long at, String title, String text) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(ctx, JingxiAlarmReceiver.class);
+            i.setAction(JingxiAlarmReceiver.ACTION);
+            i.putExtra("title", title);
+            i.putExtra("text", text);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            int reqCode = (int) ((System.currentTimeMillis() % 100000) + (at % 1000));
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, reqCode, i, flags);
+            JingxiAlarmReceiver.ensureChannel(ctx);
+            try {
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, pi), pi);
+            } catch (Exception e) {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
+                }
             }
         } catch (Exception ignored) {
         }
