@@ -483,6 +483,13 @@
   transform: scale(0.94);
 }
 
+.tool-icon-img {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: block;
+}
+
 .tool-btn.rec {
   background: #ffe1dc;
   color: #e2604a;

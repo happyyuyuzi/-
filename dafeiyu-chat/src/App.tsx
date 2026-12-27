@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { openDB, type IDBPDatabase } from 'idb';
 import { registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import iconImage from './assets/icon-image.png';
 import './App.css';
 
 type Msg = {
@@ -801,7 +802,7 @@ export default function App() {
 
           <div className="composer">
             <button className="tool-btn" onClick={() => imageRef.current?.click()} aria-label="发图片">
-              🖼
+              <img className="tool-icon-img" src={iconImage} alt="" />
             </button>
             <input
               ref={imageRef}
