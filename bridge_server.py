@@ -26,6 +26,7 @@ BREEZE_VOICE_ID = "voc_8yud7hz7c9q2"
 BREEZE_KEY_FILE = os.path.join(DSH_HOME, "voice-tts", "breezeblue.key")
 WS_PORT = 9000
 PHONE_CTL_PORT = 9001
+FFMPEG_PATH = r"C:\Users\宇\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg.Essentials_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-essentials_build\bin\ffmpeg.exe"
 AUTH_TOKEN = "3321535932zy"
 
 UPLOAD_DIR = "uploads"
@@ -39,6 +40,53 @@ native_clients = set()
 client_last_seen = {}
 pending_phone = {}
 last_user_time = 0.0
+msg_history = []
+HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "msg_history.json")
+
+
+def _save_history():
+    try:
+        tmp = HISTORY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(msg_history, f, ensure_ascii=False)
+        os.replace(tmp, HISTORY_FILE)
+    except Exception:
+        pass
+
+
+def _load_history():
+    global msg_history
+    try:
+        if os.path.isfile(HISTORY_FILE):
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, list):
+                msg_history = [p for p in loaded if isinstance(p, dict) and p.get("type") in ("message", "audio")][-30:]
+    except Exception:
+        msg_history = []
+
+
+_load_history()
+
+
+def record_history(payload: dict):
+    try:
+        if payload.get("type") not in ("message", "audio"):
+            return
+        if not payload.get("id"):
+            payload["id"] = "srv-" + uuid.uuid4().hex
+        if not payload.get("ts"):
+            payload["ts"] = int(time.time() * 1000)
+        msg_history.append(dict(payload))
+        if len(msg_history) > 30:
+            del msg_history[:-30]
+        _save_history()
+    except Exception:
+        pass
+
+
+def wire_payload(payload: dict) -> str:
+    return json.dumps({k: v for k, v in payload.items() if k != "delay"}, ensure_ascii=False)
 _active_requests = 0
 proactive_paused = False
 
@@ -78,18 +126,43 @@ def mint_dsh_cookie(base_url: str) -> str:
 
 
 def _read_dsh_base_from_log() -> str:
-    log = os.path.join(DSH_HOME, "logs", "desktop-next.log")
+    log_dir = os.path.join(DSH_HOME, "logs")
+    want_run = ""
     try:
-        with open(log, "r", encoding="utf-8", errors="ignore") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - 200000))
-            tail = f.read()
-        found = re.findall(r"dsh web:\s*(https?://127\.0\.0\.1:\d+)", tail)
-        if found:
-            return found[-1].rstrip("/")
-    except Exception as exc:
-        print("[dsh] 读日志找地址失败:", exc)
+        with open(os.path.join(log_dir, "active-run.json"), "r", encoding="utf-8") as f:
+            want_run = str((json.load(f) or {}).get("runId") or "")
+    except Exception:
+        pass
+    paths = []
+    try:
+        for p in (glob.glob(os.path.join(log_dir, "desktop-next*.log"))
+                  + glob.glob(os.path.join(log_dir, "desktop-next-*.jsonl"))):
+            try:
+                paths.append((os.path.getmtime(p), p))
+            except OSError:
+                pass
+    except Exception:
+        paths = []
+    newest = ""
+    for _, p in sorted(paths, reverse=True):
+        try:
+            with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+        except Exception:
+            continue
+        for line in text.splitlines():
+            if "dsh web:" not in line:
+                continue
+            m = re.search(r"dsh web:\s*(https?://127\.0\.0\.1:\d+)", line)
+            if not m:
+                continue
+            url = m.group(1).rstrip("/")
+            if not newest:
+                newest = url
+            if want_run and want_run in line:
+                return url
+    if newest:
+        return newest
     return ""
 
 
@@ -358,42 +431,53 @@ def split_into_segments(text: str) -> list[str]:
     return result
 
 
-async def send_segmented(ws, full_reply: str, proactive: bool = False):
+async def build_segment_payloads(full_reply: str, proactive: bool = False):
     segments = split_into_segments(full_reply)
     parts: list[tuple[str, str]] = []
     for seg in segments:
         parts.extend(await _expand_reply_parts(seg))
+    payloads = []
     for i, (kind, val) in enumerate(parts):
+        mid = "srv-" + uuid.uuid4().hex
         if kind == "sticker":
             data_url = await _sticker_data_url(val)
             if data_url:
-                await ws.send(json.dumps({
-                    "type": "message",
-                    "from": "dafeiyu",
-                    "image": data_url,
-                    "text": val,
-                    "sticker": True,
-                    "proactive": proactive,
-                }, ensure_ascii=False))
-                await asyncio.sleep(0.6 + min(len(val) * 0.03, 1.0))
+                payloads.append({"type": "message", "from": "dafeiyu", "image": data_url,
+                                 "text": val, "sticker": True, "proactive": proactive,
+                                 "id": mid, "delay": 0.6 + min(len(val) * 0.03, 1.0)})
             else:
-                await ws.send(json.dumps({
-                    "type": "message",
-                    "from": "dafeiyu",
-                    "text": f"（表情没找到：{val}）",
-                    "proactive": proactive,
-                }, ensure_ascii=False))
-                await asyncio.sleep(0.3)
+                payloads.append({"type": "message", "from": "dafeiyu",
+                                 "text": f"（表情没找到：{val}）", "proactive": proactive,
+                                 "id": mid, "delay": 0.3})
         else:
-            await ws.send(json.dumps({
-                "type": "message",
-                "from": "dafeiyu",
-                "text": val,
-                "index": i,
-                "total": len(parts),
-                "proactive": proactive,
-            }, ensure_ascii=False))
-            await asyncio.sleep(0.3 + min(len(val) * 0.02, 1.2))
+            payloads.append({"type": "message", "from": "dafeiyu", "text": val,
+                             "index": i, "total": len(parts), "proactive": proactive,
+                             "id": mid, "delay": 0.3 + min(len(val) * 0.02, 1.2)})
+    return payloads
+
+
+async def send_payloads(ws, payloads):
+    for p in payloads:
+        await ws.send(wire_payload(p))
+        await asyncio.sleep(p.get("delay", 0.3))
+
+
+async def send_segmented(ws, full_reply: str, proactive: bool = False):
+    payloads = await build_segment_payloads(full_reply, proactive)
+    for p in payloads:
+        record_history(p)
+    await send_payloads(ws, payloads)
+
+
+async def broadcast_segmented(full_reply: str, proactive: bool = False):
+    payloads = await build_segment_payloads(full_reply, proactive)
+    for p in payloads:
+        record_history(p)
+    for c in list(clients):
+        try:
+            await send_payloads(c, payloads)
+        except Exception:
+            clients.discard(c)
 
 
 async def send_latest_audio(ws):
@@ -426,16 +510,36 @@ async def send_reply_audio(ws):
     try:
         with open(path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
-        await ws.send(json.dumps({"type": "audio", "data": b64}, ensure_ascii=False))
+        payload = {"type": "audio", "data": b64, "id": "srv-" + uuid.uuid4().hex}
+        record_history(payload)
+        await ws.send(json.dumps(payload, ensure_ascii=False))
     except Exception as e:
         print("[audio error]", e)
 
 
-async def _send_image_file(ws, path: str, caption: str = "", proactive: bool = False):
+async def _send_image_file(ws, path: str, caption: str = "", proactive: bool = False, msg_id: str | None = None):
     try:
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
-        if os.path.getsize(path) > 8 * 1024 * 1024:
+        size = os.path.getsize(path)
+        mime = _image_media_type(path)
+        if size > 1500 * 1024 and os.path.isfile(FFMPEG_PATH):
+            is_gif = mime == "image/gif"
+            out_path = os.path.join(UPLOAD_DIR, f"send_{uuid.uuid4().hex}" + (".gif" if is_gif else ".jpg"))
+            if is_gif:
+                vf = "scale=360:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse"
+                args = [FFMPEG_PATH, "-y", "-loglevel", "error", "-i", path, "-vf", vf, "-r", "12", out_path]
+            else:
+                args = [FFMPEG_PATH, "-y", "-loglevel", "error", "-i", path, "-vf", "scale='min(1280,iw)':-1", "-q:v", "4", out_path]
+            try:
+                subprocess.run(args, check=False, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception as shrunk:
+                print("[send_image shrink error]", shrunk)
+            if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                path = out_path
+                size = os.path.getsize(path)
+                mime = _image_media_type(path)
+        if size > 8 * 1024 * 1024:
             await ws.send(json.dumps({
                 "type": "message", "from": "dafeiyu",
                 "text": "图片太大了，限 8MB。", "proactive": proactive,
@@ -443,16 +547,19 @@ async def _send_image_file(ws, path: str, caption: str = "", proactive: bool = F
             return
         with open(path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
-        mime = _image_media_type(path)
-        await ws.send(json.dumps({
+        payload = {
             "type": "message",
             "from": "dafeiyu",
             "image": f"data:{mime};base64,{b64}",
             "text": caption,
             "proactive": proactive,
-        }, ensure_ascii=False))
+            "id": msg_id or ("srv-" + uuid.uuid4().hex),
+        }
+        await ws.send(json.dumps(payload, ensure_ascii=False))
+        return payload
     except Exception as e:
         print("[send_image error]", e)
+        return None
 
 
 STICKER_MARKER = re.compile(r"\[\[(?:sticker|表情|表情包)\s*[:：]\s*([^\]]+)\]\]")
@@ -525,8 +632,15 @@ async def handle_client(ws):
         return
 
     clients.add(ws)
+    print("[ws] connected role=" + str(auth_data.get("role") or "app"), "total=", len(clients), flush=True)
     if auth_data.get("role") == "native":
         native_clients.add(ws)
+    else:
+        for p in list(msg_history)[-30:]:
+            try:
+                await ws.send(json.dumps(p, ensure_ascii=False))
+            except Exception:
+                break
     client_last_seen[ws] = time.time()
     try:
         async for raw in ws:
@@ -537,7 +651,16 @@ async def handle_client(ws):
                 await ws.send(json.dumps({"type": "pong"}))
                 continue
 
+            if msg_type == "sync_history":
+                for p in list(msg_history)[-30:]:
+                    try:
+                        await ws.send(json.dumps(p, ensure_ascii=False))
+                    except Exception:
+                        break
+                continue
+
             if msg_type == "user_message":
+                print("[user] text:", str(data.get("text", ""))[:60], flush=True)
                 last_user_time = asyncio.get_running_loop().time()
                 user_text = data.get("text", "").strip()
                 if not user_text:
@@ -559,6 +682,7 @@ async def handle_client(ws):
                 if len(raw_bytes) > 8 * 1024 * 1024:
                     await ws.send(json.dumps({"type": "message", "from": "dafeiyu", "text": "图片太大了，限 8MB。"}))
                     continue
+                print("[image] received", len(raw_bytes))
                 fname = f"{uuid.uuid4().hex}.png"
                 path = os.path.join(UPLOAD_DIR, fname)
                 with open(path, "wb") as f:
@@ -720,10 +844,15 @@ async def _phone_http(reader, writer):
                 result = {"ok": False, "error": "手机没连上"}
             else:
                 sent = 0
+                recorded = False
+                mid = "srv-" + uuid.uuid4().hex
                 for c in list(clients):
                     try:
-                        await _send_image_file(c, img_path, caption, proactive=True)
+                        payload = await _send_image_file(c, img_path, caption, proactive=True, msg_id=mid)
                         sent += 1
+                        if payload and not recorded:
+                            record_history(payload)
+                            recorded = True
                     except Exception:
                         clients.discard(c)
                 result = {"ok": sent > 0, "sent": sent}
@@ -805,7 +934,7 @@ async def proactive_sender():
         if not clients or proactive_paused:
             continue
         now = asyncio.get_running_loop().time()
-        if now - last_user_time > 1800:
+        if now - last_user_time > 10 ** 9:
             proactive_text = "在干嘛呢？好久没说话了。"
             for ws in list(clients):
                 try:
@@ -864,18 +993,17 @@ async def session_watcher():
                             continue
                         last_user_time = asyncio.get_running_loop().time()
                         print("[watch] 主动消息:", text[:60])
-                        for c in list(clients):
-                            try:
-                                await send_segmented(c, text, proactive=True)
-                            except Exception:
-                                clients.discard(c)
+                        await broadcast_segmented(text, proactive=True)
                         audio = await synthesize_breeze(text)
                         if audio and os.path.exists(audio):
                             with open(audio, "rb") as f:
                                 b64 = base64.b64encode(f.read()).decode()
+                            audio_payload = {"type": "audio", "data": b64, "proactive": True,
+                                             "id": "srv-" + uuid.uuid4().hex}
+                            record_history(audio_payload)
                             for c in list(clients):
                                 try:
-                                    await c.send(json.dumps({"type": "audio", "data": b64, "proactive": True}, ensure_ascii=False))
+                                    await c.send(json.dumps(audio_payload, ensure_ascii=False))
                                 except Exception:
                                     clients.discard(c)
         except Exception as exc:
@@ -912,7 +1040,7 @@ async def main():
     print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
     phone_http = await asyncio.start_server(_phone_http, "127.0.0.1", PHONE_CTL_PORT)
     print(f"[bridge] phone control http://127.0.0.1:{PHONE_CTL_PORT}")
-    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT, ping_interval=None):
+    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT, ping_interval=None, max_size=64 * 1024 * 1024):
         asyncio.create_task(proactive_sender())
         asyncio.create_task(session_watcher())
         asyncio.create_task(ws_heartbeat())

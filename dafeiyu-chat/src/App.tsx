@@ -165,7 +165,13 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         const w = wsRef.current;
-        if (!w || w.readyState !== WebSocket.OPEN) connect();
+        if (w) {
+          try { w.close(); } catch {}
+        }
+        wsRef.current = null;
+        if (reconnectRef.current) { window.clearTimeout(reconnectRef.current); reconnectRef.current = null; }
+        retryCountRef.current = 0;
+        connect();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -259,7 +265,7 @@ export default function App() {
               text: data.text,
               dataUrl: data.image,
               proactive: !!data.proactive,
-              ts: Date.now(),
+              ts: typeof data.ts === 'number' ? data.ts : Date.now(),
               status: 'sent',
             });
           } else if (data.type === 'audio') {
@@ -268,7 +274,7 @@ export default function App() {
               from: 'dafeiyu',
               kind: 'audio',
               dataUrl: `data:audio/mpeg;base64,${data.data}`,
-              ts: Date.now(),
+              ts: typeof data.ts === 'number' ? data.ts : Date.now(),
             });
           } else if (data.type === 'file') {
             await acceptMsg({
@@ -280,7 +286,7 @@ export default function App() {
               fileName: data.name,
               mimeType: data.mimeType,
               proactive: !!data.proactive,
-              ts: Date.now(),
+              ts: typeof data.ts === 'number' ? data.ts : Date.now(),
               status: 'sent',
             });
           } else if (data.type === 'reminder') {
@@ -313,12 +319,14 @@ export default function App() {
         }
       };
       ws.onclose = (ev) => {
+        if (wsRef.current !== ws) return;
         setConnected(false);
         setStatusText(`断开了，重连中...`);
         if (ev.code === 4001) pushDiag('鉴权失败 4001');
         scheduleReconnect();
       };
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         setConnected(false);
         pushDiag('WebSocket 错误');
         ws.close();
@@ -340,7 +348,7 @@ export default function App() {
     setTyping(false);
     setMessages((prev) => {
       if (prev.some((x) => x.id === m.id)) return prev;
-      return [...prev, m];
+      return [...prev, m].sort((a, b) => a.ts - b.ts);
     });
     const db = await getDB();
     await db.put('messages', m);

@@ -294,7 +294,11 @@ public class JingxiService extends Service {
             if (isAI && !MainActivity.isAppVisible) {
                 String content = data.optString("text", "");
                 if (content.isEmpty()) {
-                    content = "message".equals(type) ? "给你发来一条消息" : "给你发来一条语音";
+                    if (!data.optString("image", "").isEmpty()) {
+                        content = "给你发来一张图片";
+                    } else {
+                        content = "message".equals(type) ? "给你发来一条消息" : "给你发来一条语音";
+                    }
                 }
                 showMessageNotification(content);
             }
