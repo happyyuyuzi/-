@@ -1,4 +1,4 @@
-﻿apply plugin: 'com.android.application'
+apply plugin: 'com.android.application'
 
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion

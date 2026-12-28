@@ -2481,4 +2481,66 @@
 [0m[1;34m2026-12-28 21:45:08.455 [I] [client/service.go:287] [ee4bd9e6f37ec06d] login to server success, get run id [ee4bd9e6f37ec06d]
 [0m[1;34m2026-12-28 21:45:08.455 [I] [proxy/proxy_manager.go:173] [ee4bd9e6f37ec06d] proxy added: [dafeiyu-ws]
 [0m[1;34m2026-12-28 21:45:09.322 [I] [client/control.go:168] [ee4bd9e6f37ec06d] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-28 22:13:34.931 [I] [client/service.go:295] [ee4bd9e6f37ec06d] try to connect to server...
+[0m[1;33m2026-12-28 22:13:47.632 [W] [client/service.go:298] [ee4bd9e6f37ec06d] connect to server error: i/o deadline reached
+[0m[1;34m2026-12-28 22:13:47.632 [I] [client/service.go:295] [ee4bd9e6f37ec06d] try to connect to server...
+[0m[1;34m2026-12-28 22:13:48.196 [I] [client/service.go:287] [ee4bd9e6f37ec06d] login to server success, get run id [ee4bd9e6f37ec06d]
+[0m[1;34m2026-12-28 22:13:48.196 [I] [proxy/proxy_manager.go:173] [ee4bd9e6f37ec06d] proxy added: [dafeiyu-ws]
+[0m[1;34m2026-12-28 22:13:48.364 [I] [client/control.go:168] [ee4bd9e6f37ec06d] [dafeiyu-ws] start proxy success
+[0m[1;34m2026-12-28 22:49:23.279 [I] [client/service.go:295] [ee4bd9e6f37ec06d] try to connect to server...
+[0m[1;33m2026-12-28 22:49:34.679 [W] [client/service.go:298] [ee4bd9e6f37ec06d] connect to server error: i/o deadline reached
+[0m[1;34m2026-12-28 22:49:34.679 [I] [client/service.go:295] [ee4bd9e6f37ec06d] try to connect to server...
+[0m[1;34m2026-12-28 22:49:43.626 [I] [client/service.go:287] [ee4bd9e6f37ec06d] login to server success, get run id [ee4bd9e6f37ec06d]
+[0m[1;34m2026-12-28 22:49:43.626 [I] [proxy/proxy_manager.go:173] [ee4bd9e6f37ec06d] proxy added: [dafeiyu-ws]
+[0m[1;33m2026-12-28 22:49:45.961 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:50:16.797 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:50:50.458 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:51:22.810 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:51:55.812 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:52:29.026 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:53:01.820 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:53:34.827 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:54:07.830 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:54:40.834 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:55:13.837 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:55:47.385 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:56:19.844 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:56:52.847 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:57:25.854 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:57:58.859 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:58:31.865 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:59:04.867 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 22:59:38.773 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:00:11.455 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:00:43.881 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:01:17.154 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:01:49.891 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:02:22.912 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:02:56.271 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:03:29.240 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:04:01.909 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:04:35.465 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:05:07.913 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:05:40.918 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:06:13.922 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:06:47.465 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:07:19.931 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:07:52.939 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:08:26.479 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:08:58.943 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:09:31.947 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:10:04.952 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:10:37.954 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:11:10.957 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:11:43.960 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:12:16.965 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:12:50.321 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:13:22.974 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:13:56.334 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:14:29.504 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:15:01.983 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:15:34.994 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:16:08.648 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:16:40.994 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
+[0m[1;33m2026-12-28 23:17:13.997 [W] [client/control.go:166] [ee4bd9e6f37ec06d] [dafeiyu-ws] start error: proxy [dafeiyu-ws] already exists
 [0m

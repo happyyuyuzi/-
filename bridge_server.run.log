@@ -1,0 +1,3 @@
+[bridge] listening ws://0.0.0.0:9000
+[bridge] phone control http://127.0.0.1:9001
+[ws] connected role=app total= 1
