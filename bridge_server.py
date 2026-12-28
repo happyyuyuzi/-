@@ -300,7 +300,7 @@ async def ask_dafeiyu_session(client, base_url, cookie, content) -> str:
         rpc_id, request_id = str(uuid.uuid4()), str(uuid.uuid4())
         prompt = {"type": "client-request", "rpcId": rpc_id, "method": "session/prompt",
                   "payload": {"args": {"request": {
-                      "sessionId": sid, "mode": "queue", "requestId": request_id, "content": content,
+                      "sessionId": sid, "mode": "steer", "requestId": request_id, "content": content,
                   }}}}
         r = await client.post(f"{base_url}/api/session/prompt",
                               headers={"cookie": cookie, "content-type": "application/json"},
@@ -517,6 +517,26 @@ async def send_reply_audio(ws):
         print("[audio error]", e)
 
 
+async def broadcast_reply_audio():
+    global _last_audio_path
+    path = _last_audio_path
+    _last_audio_path = None
+    if not path or not os.path.exists(path):
+        return
+    try:
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        payload = {"type": "audio", "data": b64, "id": "srv-" + uuid.uuid4().hex}
+        record_history(payload)
+        for c in list(clients):
+            try:
+                await c.send(json.dumps(payload, ensure_ascii=False))
+            except Exception:
+                clients.discard(c)
+    except Exception as e:
+        print("[audio error]", e)
+
+
 async def _send_image_file(ws, path: str, caption: str = "", proactive: bool = False, msg_id: str | None = None):
     try:
         if not os.path.isfile(path):
@@ -665,10 +685,13 @@ async def handle_client(ws):
                 user_text = data.get("text", "").strip()
                 if not user_text:
                     continue
-                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                try:
+                    await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                except Exception:
+                    pass
                 reply = await call_dafeiyu(user_text)
-                await send_segmented(ws, reply)
-                await send_reply_audio(ws)
+                await broadcast_segmented(reply)
+                await broadcast_reply_audio()
 
             elif msg_type == "image":
                 last_user_time = asyncio.get_running_loop().time()
@@ -688,10 +711,13 @@ async def handle_client(ws):
                 with open(path, "wb") as f:
                     f.write(raw_bytes)
 
-                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                try:
+                    await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                except Exception:
+                    pass
                 reply = await call_dafeiyu("", image_path=path)
-                await send_segmented(ws, reply)
-                await send_reply_audio(ws)
+                await broadcast_segmented(reply)
+                await broadcast_reply_audio()
 
             elif msg_type == "audio":
                 last_user_time = asyncio.get_running_loop().time()
@@ -706,10 +732,13 @@ async def handle_client(ws):
                 path = os.path.join(UPLOAD_DIR, fname)
                 with open(path, "wb") as f:
                     f.write(raw_bytes)
-                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                try:
+                    await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                except Exception:
+                    pass
                 reply = await call_dafeiyu("", audio_path=path)
-                await send_segmented(ws, reply)
-                await send_reply_audio(ws)
+                await broadcast_segmented(reply)
+                await broadcast_reply_audio()
 
             elif msg_type == "file":
                 last_user_time = asyncio.get_running_loop().time()
@@ -741,10 +770,13 @@ async def handle_client(ws):
                 }, ensure_ascii=False))
 
                 file_text = f"（爸爸发来一个文件：{name}，类型 {mime}，已保存到本地）"
-                await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                try:
+                    await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
+                except Exception:
+                    pass
                 reply = await call_dafeiyu(file_text)
-                await send_segmented(ws, reply)
-                await send_reply_audio(ws)
+                await broadcast_segmented(reply)
+                await broadcast_reply_audio()
 
             elif msg_type == "set_pause":
                 proactive_paused = bool(data.get("paused"))
@@ -1012,12 +1044,13 @@ async def session_watcher():
 
 
 async def ws_heartbeat():
+    # 只对常驻服务(native)做应用层心跳；网页/WebView 的连接交给 WebSocket 协议层 ping/pong，
+    # 避免 App 切后台被系统冻结 JS 时被误判离线踢掉。
     while True:
         await asyncio.sleep(15)
         now = time.time()
-        for ws in list(clients):
-            timeout = 120.0 if ws in native_clients else 45.0
-            if now - client_last_seen.get(ws, now) > timeout:
+        for ws in list(native_clients):
+            if now - client_last_seen.get(ws, now) > 120.0:
                 clients.discard(ws)
                 native_clients.discard(ws)
                 client_last_seen.pop(ws, None)

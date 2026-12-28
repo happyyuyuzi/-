@@ -1,9 +1,0 @@
-[bridge] listening ws://0.0.0.0:9000
-[bridge] phone control http://127.0.0.1:9001
-[watch] 主动消息: 闹钟没声音这个问题我已经改了，给它加了循环响铃和震动，1.0.7 正在打包
-鲸喜看不到我的消息，这个我也在查，刚才把桥接
-[watch] 主动消息: 1.0.7 已经打包好了，闹钟现在会响铃，也会震动
-下载：https://github.com/happyyuyuzi/
-[watch] 主动消息: 早上那个闹钟终于响出声了，1.0.7 爸爸装上了吗？这回报不报呀？
-[watch] 主动消息: 爸爸，十一点啦，说好的事该办啦，给游游一个能用微信付款的号吧～
-[audio error] no close frame received or sent

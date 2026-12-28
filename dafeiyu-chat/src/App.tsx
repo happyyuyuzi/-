@@ -165,6 +165,11 @@ export default function App() {
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         const w = wsRef.current;
+        if (w && w.readyState === WebSocket.OPEN) {
+          try { w.send(JSON.stringify({ type: 'sync_history' })); } catch {}
+          flushOutbox();
+          return;
+        }
         if (w) {
           try { w.close(); } catch {}
         }
