@@ -40,6 +40,7 @@ type PhoneControlApi = {
   isEnabled: () => Promise<{ enabled: boolean }>;
   openSettings: () => Promise<void>;
   execute: (opts: { action: string; args: string }) => Promise<{ ok: boolean; data?: string }>;
+  getRecentMessages?: () => Promise<{ messages: Array<Record<string, any>> }>;
 };
 
 const PhoneControl = registerPlugin<PhoneControlApi>('PhoneControl');
@@ -162,8 +163,10 @@ export default function App() {
       ensureNotifications();
     })();
     connect();
+    mergeNativeMessages();
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
+        mergeNativeMessages();
         const w = wsRef.current;
         if (w && w.readyState === WebSocket.OPEN) {
           try { w.send(JSON.stringify({ type: 'sync_history' })); } catch {}
@@ -357,6 +360,50 @@ export default function App() {
     });
     const db = await getDB();
     await db.put('messages', m);
+  }
+
+  async function mergeNativeMessages() {
+    try {
+      const res = await PhoneControl.getRecentMessages?.();
+      const list = res?.messages ?? [];
+      for (const d of list) {
+        if (!d || !d.type) continue;
+        if (d.type === 'message') {
+          await acceptMsg({
+            id: d.id || `native-${d.ts || Date.now()}-${Math.random()}`,
+            from: d.from === 'me' ? 'me' : 'dafeiyu',
+            kind: d.image ? 'image' : 'text',
+            text: d.text,
+            dataUrl: d.image,
+            proactive: !!d.proactive,
+            ts: typeof d.ts === 'number' ? d.ts : Date.now(),
+            status: 'sent',
+          });
+        } else if (d.type === 'audio') {
+          await acceptMsg({
+            id: d.id || `native-${d.ts || Date.now()}-${Math.random()}`,
+            from: 'dafeiyu',
+            kind: 'audio',
+            dataUrl: `data:audio/mpeg;base64,${d.data}`,
+            ts: typeof d.ts === 'number' ? d.ts : Date.now(),
+            status: 'sent',
+          });
+        } else if (d.type === 'file') {
+          await acceptMsg({
+            id: d.id || `native-${d.ts || Date.now()}-${Math.random()}`,
+            from: d.from === 'me' ? 'me' : 'dafeiyu',
+            kind: 'file',
+            text: d.text,
+            dataUrl: d.dataUrl,
+            fileName: d.name,
+            mimeType: d.mimeType,
+            proactive: !!d.proactive,
+            ts: typeof d.ts === 'number' ? d.ts : Date.now(),
+            status: 'sent',
+          });
+        }
+      }
+    } catch {}
   }
 
   async function flushOutbox() {

@@ -40,6 +40,10 @@ public class JingxiService extends Service {
     private static final long RECONNECT_MS = 5000;
 
     public static volatile boolean isRunning = false;
+    /** 常驻服务收到的最近消息（原始 JSON），供 App 打开时立即显示，不依赖网页端重连。 */
+    public static final java.util.List<String> recentMessages =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+    private static final int RECENT_MAX = 30;
 
     private OkHttpClient client;
     private volatile WebSocket ws;
@@ -289,6 +293,14 @@ public class JingxiService extends Service {
                     }
                 });
                 return;
+            }
+            if ("message".equals(type) || "audio".equals(type) || "file".equals(type)) {
+                synchronized (recentMessages) {
+                    recentMessages.add(text);
+                    while (recentMessages.size() > RECENT_MAX) {
+                        recentMessages.remove(0);
+                    }
+                }
             }
             boolean isAI = "audio".equals(type) || !"me".equals(data.optString("from", ""));
             if (isAI && !MainActivity.isAppVisible) {

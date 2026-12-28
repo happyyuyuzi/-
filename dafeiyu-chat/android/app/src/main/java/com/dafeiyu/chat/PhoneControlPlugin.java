@@ -3,6 +3,7 @@ package com.dafeiyu.chat;
 import android.content.Intent;
 import android.provider.Settings;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -24,6 +25,22 @@ public class PhoneControlPlugin extends Plugin {
     protected void handleOnPause() {
         super.handleOnPause();
         MainActivity.isAppVisible = false;
+    }
+
+    @PluginMethod
+    public void getRecentMessages(PluginCall call) {
+        JSArray arr = new JSArray();
+        synchronized (JingxiService.recentMessages) {
+            for (String s : JingxiService.recentMessages) {
+                try {
+                    arr.put(new JSONObject(s));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        JSObject r = new JSObject();
+        r.put("messages", arr);
+        call.resolve(r);
     }
 
     @PluginMethod
