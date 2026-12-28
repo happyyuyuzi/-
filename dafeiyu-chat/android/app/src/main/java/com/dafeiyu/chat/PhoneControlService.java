@@ -84,6 +84,8 @@ public class PhoneControlService extends AccessibilityService {
                     return instance.globalAction(GLOBAL_ACTION_HOME, "home");
                 case "recents":
                     return instance.globalAction(GLOBAL_ACTION_RECENTS, "recents");
+                case "screenshot":
+                    return instance.screenshot();
                 default:
                     return "{\"ok\":false,\"error\":\"未知操作: " + action + "\"}";
             }
@@ -314,6 +316,49 @@ public class PhoneControlService extends AccessibilityService {
             if (n.isEditable() && n.isEnabled()) return n;
         }
         return null;
+    }
+
+    private String screenshot() {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            return "{\"ok\":false,\"error\":\"需要 Android 11 以上\"}";
+        }
+        try {
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final String[] res = new String[1];
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult result) {
+                    try {
+                        android.graphics.Bitmap hb = android.graphics.Bitmap.wrapHardwareBuffer(
+                                result.getHardwareBuffer(), result.getColorSpace());
+                        android.graphics.Bitmap soft = hb != null
+                                ? hb.copy(android.graphics.Bitmap.Config.ARGB_8888, false) : null;
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        soft.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos);
+                        String b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
+                        JSONObject o = new JSONObject();
+                        o.put("ok", true);
+                        o.put("jpg", b64);
+                        o.put("width", soft.getWidth());
+                        o.put("height", soft.getHeight());
+                        res[0] = o.toString();
+                    } catch (Exception e) {
+                        res[0] = "{\"ok\":false,\"error\":" + JSONObject.quote(String.valueOf(e)) + "}";
+                    }
+                    latch.countDown();
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    res[0] = "{\"ok\":false,\"error\":\"截屏失败代码 " + errorCode + "\"}";
+                    latch.countDown();
+                }
+            });
+            latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            return res[0] != null ? res[0] : "{\"ok\":false,\"error\":\"截屏超时\"}";
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":" + JSONObject.quote(String.valueOf(e)) + "}";
+        }
     }
 
     private String launchApp(String app) {

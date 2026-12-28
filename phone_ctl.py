@@ -10,6 +10,7 @@
 #   python phone_ctl.py launch app=bilibili        (bilibili / douyin / wechat / qq)
 #   python phone_ctl.py open_url url=https://www.bilibili.com
 #   python phone_ctl.py back | home | recents
+#   python phone_ctl.py screenshot out=phone_screenshot.jpg
 import json
 import sys
 import time
@@ -75,6 +76,32 @@ def main():
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 print(r.read().decode("utf-8"))
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return
+    if action == "screenshot":
+        out = "phone_screenshot.jpg"
+        for a in argv[1:]:
+            if a.startswith("out="):
+                out = a.split("=", 1)[1]
+        body = json.dumps({"action": "screenshot", "args": {}}).encode("utf-8")
+        req = urllib.request.Request(
+            BASE + "/action", data=body,
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                resp = json.loads(r.read().decode("utf-8"))
+            data = resp.get("data")
+            if isinstance(data, str):
+                data = json.loads(data)
+            if isinstance(data, dict) and data.get("ok") and data.get("jpg"):
+                import base64, os
+                with open(out, "wb") as f:
+                    f.write(base64.b64decode(data["jpg"]))
+                print(json.dumps({"ok": True, "saved": os.path.abspath(out), "width": data.get("width"), "height": data.get("height")}, ensure_ascii=False))
+            else:
+                print(json.dumps({"ok": False, "data": data}, ensure_ascii=False))
         except Exception as exc:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return
