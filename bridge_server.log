@@ -6989,3 +6989,6 @@ ComfyUI 只画人物，我出图后用 Python 把「鱼游游」、yuyou
 短裤也加长，盖住大腿，细节和衣服我都画仔细点
 正照着那张固定脸在画，画好就发你手
 [ws] connected role=native total= 2
+[bridge] listening ws://0.0.0.0:9000
+[bridge] phone control http://127.0.0.1:9001
+[ws] connected role=native total= 1
