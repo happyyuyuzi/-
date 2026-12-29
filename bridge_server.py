@@ -362,6 +362,17 @@ async def synthesize_breeze(text: str):
         return None
 
 
+def quote_prefix(data: dict) -> str:
+    q = data.get("quote")
+    if not isinstance(q, dict):
+        return ""
+    txt = str(q.get("text") or "").strip()
+    if not txt:
+        return ""
+    who = str(q.get("name") or "").strip() or ("爸爸" if q.get("from") == "me" else "游游")
+    return f"（引用{who}之前说的话：{txt[:200]}）\n"
+
+
 async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None) -> str:
     global _last_audio_path, _active_requests
     _last_audio_path = None
@@ -689,7 +700,7 @@ async def handle_client(ws):
                     await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 except Exception:
                     pass
-                reply = await call_dafeiyu(user_text)
+                reply = await call_dafeiyu(quote_prefix(data) + user_text)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
 
@@ -715,7 +726,7 @@ async def handle_client(ws):
                     await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 except Exception:
                     pass
-                reply = await call_dafeiyu("", image_path=path)
+                reply = await call_dafeiyu(quote_prefix(data), image_path=path)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
 
@@ -736,7 +747,7 @@ async def handle_client(ws):
                     await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 except Exception:
                     pass
-                reply = await call_dafeiyu("", audio_path=path)
+                reply = await call_dafeiyu(quote_prefix(data), audio_path=path)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
 
@@ -774,7 +785,7 @@ async def handle_client(ws):
                     await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 except Exception:
                     pass
-                reply = await call_dafeiyu(file_text)
+                reply = await call_dafeiyu(quote_prefix(data) + file_text)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
 
@@ -976,6 +987,28 @@ async def proactive_sender():
             last_user_time = now
 
 
+WATCH_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch_state.json")
+
+
+def _load_watch_handled():
+    try:
+        with open(WATCH_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return set(str(x) for x in (data.get("handled") or []))
+    except Exception:
+        return None
+
+
+def _save_watch_handled(handled):
+    try:
+        tmp = WATCH_STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"handled": list(handled)[-200:]}, f, ensure_ascii=False)
+        os.replace(tmp, WATCH_STATE_FILE)
+    except Exception:
+        pass
+
+
 async def session_watcher():
     global last_user_time
     while True:
@@ -986,15 +1019,41 @@ async def session_watcher():
                 sid = await resolve_dsh_session_id(client, base_url, cookie)
             ws_url = base_url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/api/remote.mux"
             async with websockets.connect(ws_url, additional_headers={"Cookie": cookie},
-                                          max_size=16 * 1024 * 1024, open_timeout=15) as ws:
+                                          max_size=16 * 1024 * 1024, open_timeout=15,
+                                          ping_interval=20, ping_timeout=20) as ws:
                 stream_id = str(uuid.uuid4())
                 await ws.send(json.dumps({
                     "type": "open", "streamId": stream_id, "endpoint": "session/follow",
                     "payload": {"args": {"request": {
                         "address": {"kind": "session", "sessionId": sid},
-                        "maxMessages": 1,
+                        "maxMessages": 40,
                     }}},
                 }))
+                handled = _load_watch_handled()
+                first_run = handled is None
+                if handled is None:
+                    handled = set()
+
+                async def emit_watched(text):
+                    global last_user_time
+                    if not text or text == "[SILENT]" or not clients or proactive_paused:
+                        return
+                    last_user_time = asyncio.get_running_loop().time()
+                    print("[watch] 主动消息:", text[:60])
+                    await broadcast_segmented(text, proactive=True)
+                    audio = await synthesize_breeze(text)
+                    if audio and os.path.exists(audio):
+                        with open(audio, "rb") as f:
+                            b64 = base64.b64encode(f.read()).decode()
+                        audio_payload = {"type": "audio", "data": b64, "proactive": True,
+                                         "id": "srv-" + uuid.uuid4().hex}
+                        record_history(audio_payload)
+                        for c in list(clients):
+                            try:
+                                await c.send(json.dumps(audio_payload, ensure_ascii=False))
+                            except Exception:
+                                clients.discard(c)
+
                 turn = None
                 parts: list[str] = []
                 async for raw in ws:
@@ -1004,6 +1063,45 @@ async def session_watcher():
                     if msg.get("type") != "item" or msg.get("streamId") != stream_id:
                         continue
                     value = msg.get("value") or {}
+                    if value.get("type") == "snapshot":
+                        done = []
+                        cur_turn = None
+                        cur_parts: list[str] = []
+                        for rec in value.get("records") or []:
+                            if rec.get("type") != "event":
+                                continue
+                            ev = rec.get("event") or {}
+                            kind = ev.get("type")
+                            data = ev.get("data") or {}
+                            if kind == "turn/start":
+                                cur_turn = data.get("turn")
+                                cur_parts = []
+                            elif kind == "assistant/message":
+                                if cur_turn is None:
+                                    cur_turn = data.get("turn")
+                                for block in (data.get("message") or {}).get("content") or []:
+                                    if block.get("type") == "text":
+                                        cur_parts.append(block.get("text", ""))
+                            elif kind == "turn/end" and data.get("turn") == cur_turn:
+                                done.append((cur_turn, "".join(cur_parts).strip()))
+                                cur_parts = []
+                        changed = False
+                        for tn, txt in done:
+                            key = str(tn)
+                            if key in handled:
+                                continue
+                            handled.add(key)
+                            changed = True
+                            if first_run:
+                                continue
+                            if txt:
+                                await emit_watched(txt)
+                        if first_run:
+                            first_run = False
+                            changed = True
+                        if changed:
+                            _save_watch_handled(handled)
+                        continue
                     if value.get("type") != "event":
                         continue
                     ev = value.get("event") or {}
@@ -1021,23 +1119,14 @@ async def session_watcher():
                     elif kind == "turn/end" and data.get("turn") == turn:
                         text = "".join(parts).strip()
                         parts = []
-                        if not text or _active_requests > 0 or not clients or proactive_paused:
+                        key = str(turn)
+                        if key in handled:
                             continue
-                        last_user_time = asyncio.get_running_loop().time()
-                        print("[watch] 主动消息:", text[:60])
-                        await broadcast_segmented(text, proactive=True)
-                        audio = await synthesize_breeze(text)
-                        if audio and os.path.exists(audio):
-                            with open(audio, "rb") as f:
-                                b64 = base64.b64encode(f.read()).decode()
-                            audio_payload = {"type": "audio", "data": b64, "proactive": True,
-                                             "id": "srv-" + uuid.uuid4().hex}
-                            record_history(audio_payload)
-                            for c in list(clients):
-                                try:
-                                    await c.send(json.dumps(audio_payload, ensure_ascii=False))
-                                except Exception:
-                                    clients.discard(c)
+                        handled.add(key)
+                        _save_watch_handled(handled)
+                        if _active_requests > 0:
+                            continue
+                        await emit_watched(text)
         except Exception as exc:
             print("[watch] 重连:", exc)
         await asyncio.sleep(3)

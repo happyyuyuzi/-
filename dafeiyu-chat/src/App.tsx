@@ -3,6 +3,8 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import iconImage from './assets/icon-image.png';
+import iconFile from './assets/icon-file.png';
+import iconMic from './assets/icon-mic.png';
 import './App.css';
 
 type Msg = {
@@ -16,6 +18,7 @@ type Msg = {
   proactive?: boolean;
   ts: number;
   status?: 'sending' | 'sent' | 'failed';
+  quote?: { from: 'me' | 'dafeiyu'; name: string; text: string; kind?: string };
 };
 
 type Contact = { id: string; name: string; avatar: string };
@@ -41,6 +44,7 @@ type PhoneControlApi = {
   openSettings: () => Promise<void>;
   execute: (opts: { action: string; args: string }) => Promise<{ ok: boolean; data?: string }>;
   getRecentMessages?: () => Promise<{ messages: Array<Record<string, any>> }>;
+  saveDataUrl?: (opts: { dataUrl: string; filename: string; isImage?: boolean }) => Promise<{ ok: boolean; path?: string; error?: string }>;
 };
 
 const PhoneControl = registerPlugin<PhoneControlApi>('PhoneControl');
@@ -52,6 +56,13 @@ const MY_AVATAR = '/user-avatar.svg';
 const CONTACTS: Contact[] = [
   { id: 'dafeiyu', name: '游游', avatar: '/avatar-yuyou.png' },
 ];
+type Profile = { myName: string; myAvatar: string; contactName: string; contactAvatar: string };
+const DEFAULT_PROFILE: Profile = {
+  myName: '爸爸',
+  myAvatar: MY_AVATAR,
+  contactName: CONTACTS[0].name,
+  contactAvatar: CONTACTS[0].avatar,
+};
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 function getDB() {
@@ -93,8 +104,12 @@ function clampOffset(d: CropDraft, x: number, y: number) {
 }
 
 export default function App() {
-  const [page, setPage] = useState<'home' | 'chat' | 'settings' | 'wallpapers'>('home');
-  const [activeContact] = useState<Contact>(CONTACTS[0]);
+  const [page, setPage] = useState<'home' | 'chat' | 'settings' | 'wallpapers' | 'mine'>('home');
+  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
+  const [quoteMsg, setQuoteMsg] = useState<Msg | null>(null);
+  const [actionMsg, setActionMsg] = useState<Msg | null>(null);
+  const [viewImg, setViewImg] = useState<Msg | null>(null);
+  const [toast, setToast] = useState('');
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [connected, setConnected] = useState(false);
@@ -107,8 +122,6 @@ export default function App() {
   const [chatWallpaperId, setChatWallpaperId] = useState('');
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [notifyReady, setNotifyReady] = useState(false);
-  const [proactivePaused, setProactivePaused] = useState(false);
-  const [dailyLimit, setDailyLimit] = useState(20);
   const [phoneEnabled, setPhoneEnabled] = useState<boolean | null>(null);
   const [crop, setCrop] = useState<CropDraft | null>(null);
   const [recording, setRecording] = useState(false);
@@ -120,6 +133,12 @@ export default function App() {
   const listRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const avatarRef = useRef<HTMLInputElement>(null);
+  const contactAvatarRef = useRef<HTMLInputElement>(null);
+  const lpTimerRef = useRef<number | null>(null);
+  const lpStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lpFiredRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
   const wallpaperFileRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -129,6 +148,123 @@ export default function App() {
   const pushDiag = (s: string) => {
     setDiag((prev) => [`${new Date().toLocaleTimeString()} ${s}`, ...prev].slice(0, 80));
   };
+
+  function showToast(t: string) {
+    setToast(t);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 1800);
+  }
+
+  function quotePreview(m: Msg) {
+    if (m.kind === 'text') return (m.text || '').slice(0, 80);
+    if (m.kind === 'image') return '[图片]';
+    if (m.kind === 'audio') return '[语音]';
+    return `[文件] ${m.fileName || ''}`.trim();
+  }
+
+  function buildQuote() {
+    if (!quoteMsg) return undefined;
+    return {
+      from: quoteMsg.from,
+      name: quoteMsg.from === 'me' ? profile.myName : profile.contactName,
+      text: quotePreview(quoteMsg),
+      kind: quoteMsg.kind,
+    };
+  }
+
+  function startLP(e: ReactPointerEvent<HTMLDivElement>, m: Msg) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    lpFiredRef.current = false;
+    lpStartRef.current = { x: e.clientX, y: e.clientY };
+    if (lpTimerRef.current) window.clearTimeout(lpTimerRef.current);
+    lpTimerRef.current = window.setTimeout(() => {
+      lpFiredRef.current = true;
+      setActionMsg(m);
+      try { navigator.vibrate?.(12); } catch {}
+    }, 480);
+  }
+
+  function moveLP(e: ReactPointerEvent<HTMLDivElement>) {
+    const s = lpStartRef.current;
+    if (!s) return;
+    if (Math.abs(e.clientX - s.x) > 8 || Math.abs(e.clientY - s.y) > 8) cancelLP();
+  }
+
+  function cancelLP() {
+    if (lpTimerRef.current) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = null;
+    }
+  }
+
+  async function copyMsg(m: Msg) {
+    const t = m.kind === 'text' ? (m.text || '') : quotePreview(m);
+    try {
+      await navigator.clipboard.writeText(t);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = t;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch {}
+      ta.remove();
+    }
+    setActionMsg(null);
+    showToast('已复制');
+  }
+
+  async function saveMedia(m: Msg) {
+    if (!m.dataUrl) return;
+    const isImage = m.kind === 'image';
+    const filename = m.fileName || (isImage ? `yuyou-${Date.now()}.png` : `jingxi-${Date.now()}`);
+    try {
+      const r = await PhoneControl.saveDataUrl?.({ dataUrl: m.dataUrl, filename, isImage });
+      if (r?.ok === false) throw new Error(r.error || '保存失败');
+      showToast(isImage ? '图片已保存' : '文件已保存');
+    } catch {
+      const a = document.createElement('a');
+      a.href = m.dataUrl;
+      a.download = filename;
+      a.click();
+      showToast('已开始下载');
+    }
+    setActionMsg(null);
+  }
+
+  async function setAvatarFromFile(file: File, field: 'myAvatar' | 'contactAvatar') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const cv = document.createElement('canvas');
+        cv.width = size;
+        cv.height = size;
+        const ctx = cv.getContext('2d');
+        if (!ctx) return;
+        const s = Math.min(img.naturalWidth, img.naturalHeight);
+        ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+        const dataUrl = cv.toDataURL('image/jpeg', 0.9);
+        setProfile((prev) => {
+          const next = { ...prev, [field]: dataUrl };
+          void (async () => {
+            const db = await getDB();
+            await db.put('settings', { key: 'profile', value: next });
+          })();
+          return next;
+        });
+        showToast('头像换好啦');
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function saveProfile() {
+    const db = await getDB();
+    await db.put('settings', { key: 'profile', value: profile });
+    showToast('资料保存好啦');
+  }
 
   useEffect(() => {
     const setH = () => {
@@ -154,12 +290,10 @@ export default function App() {
       setReminders((await db.getAll('reminders')) as Reminder[]);
       const main = await db.get('settings', 'mainWallpaperId');
       const chat = await db.get('settings', 'chatWallpaperId');
-      const paused = await db.get('settings', 'proactivePaused');
-      const limit = await db.get('settings', 'dailyLimit');
+      const prof = await db.get('settings', 'profile');
       if (main?.value) setMainWallpaperId(main.value);
       if (chat?.value) setChatWallpaperId(chat.value);
-      if (paused) setProactivePaused(!!paused.value);
-      if (limit?.value) setDailyLimit(limit.value);
+      if (prof?.value) setProfile({ ...DEFAULT_PROFILE, ...prof.value });
       ensureNotifications();
     })();
     connect();
@@ -412,11 +546,11 @@ export default function App() {
     outboxRef.current = [];
     for (const m of queue) {
       if (m.kind === 'text') {
-        wsRef.current.send(JSON.stringify({ type: 'user_message', text: m.text, id: m.id }));
+        wsRef.current.send(JSON.stringify({ type: 'user_message', text: m.text, id: m.id, quote: m.quote }));
       } else if (m.kind === 'image') {
-        wsRef.current.send(JSON.stringify({ type: 'image', data: m.dataUrl, id: m.id }));
+        wsRef.current.send(JSON.stringify({ type: 'image', data: m.dataUrl, id: m.id, quote: m.quote }));
       } else if (m.kind === 'audio') {
-        wsRef.current.send(JSON.stringify({ type: 'audio', data: m.dataUrl, id: m.id }));
+        wsRef.current.send(JSON.stringify({ type: 'audio', data: m.dataUrl, id: m.id, quote: m.quote }));
       } else if (m.kind === 'file') {
         wsRef.current.send(JSON.stringify({
           type: 'file',
@@ -424,6 +558,7 @@ export default function App() {
           name: m.fileName,
           mimeType: m.mimeType,
           id: m.id,
+          quote: m.quote,
         }));
       }
       await acceptMsg({ ...m, status: 'sent' });
@@ -433,18 +568,21 @@ export default function App() {
   async function sendText() {
     const text = input.trim();
     if (!text) return;
+    const quote = buildQuote();
     const msg: Msg = {
       id: `${Date.now()}-${Math.random()}`,
       from: 'me',
       kind: 'text',
       text,
+      quote,
       ts: Date.now(),
       status: connected ? 'sent' : 'sending',
     };
     setInput('');
+    setQuoteMsg(null);
     await acceptMsg(msg);
     if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'user_message', text, id: msg.id }));
+      wsRef.current.send(JSON.stringify({ type: 'user_message', text, id: msg.id, quote }));
     } else {
       outboxRef.current.push(msg);
       setStatusText('离线，消息已暂存');
@@ -456,6 +594,7 @@ export default function App() {
       alert('图片超过 8MB');
       return;
     }
+    const quote = buildQuote();
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = reader.result as string;
@@ -464,12 +603,14 @@ export default function App() {
         from: 'me',
         kind: 'image',
         dataUrl,
+        quote,
         ts: Date.now(),
         status: connected ? 'sent' : 'sending',
       };
+      setQuoteMsg(null);
       await acceptMsg(msg);
       if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'image', data: dataUrl, id: msg.id }));
+        wsRef.current.send(JSON.stringify({ type: 'image', data: dataUrl, id: msg.id, quote }));
       } else {
         outboxRef.current.push(msg);
       }
@@ -482,6 +623,7 @@ export default function App() {
       alert('文件超过 30MB');
       return;
     }
+    const quote = buildQuote();
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = reader.result as string;
@@ -492,9 +634,11 @@ export default function App() {
         dataUrl,
         fileName: file.name,
         mimeType: file.type || 'application/octet-stream',
+        quote,
         ts: Date.now(),
         status: connected ? 'sent' : 'sending',
       };
+      setQuoteMsg(null);
       await acceptMsg(msg);
       if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({
@@ -503,6 +647,7 @@ export default function App() {
           name: file.name,
           mimeType: file.type || 'application/octet-stream',
           id: msg.id,
+          quote,
         }));
       } else {
         outboxRef.current.push(msg);
@@ -512,6 +657,7 @@ export default function App() {
   }
 
   async function startRecording() {
+    const quote = buildQuote();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mr = new MediaRecorder(stream);
@@ -527,12 +673,14 @@ export default function App() {
             from: 'me',
             kind: 'audio',
             dataUrl,
+            quote,
             ts: Date.now(),
             status: connected ? 'sent' : 'sending',
           };
+          setQuoteMsg(null);
           await acceptMsg(msg);
           if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: 'audio', data: dataUrl, id: msg.id }));
+            wsRef.current.send(JSON.stringify({ type: 'audio', data: dataUrl, id: msg.id, quote }));
           } else {
             outboxRef.current.push(msg);
           }
@@ -677,14 +825,6 @@ export default function App() {
     await addWallpaper(dataUrl, d.name, d.scope);
   }
 
-  async function togglePause() {
-    const next = !proactivePaused;
-    setProactivePaused(next);
-    const db = await getDB();
-    await db.put('settings', { key: 'proactivePaused', value: next });
-    wsRef.current?.send(JSON.stringify({ type: 'set_pause', paused: next }));
-  }
-
   const mainBg = useMemo(
     () => wallpapers.find((w) => w.id === mainWallpaperId)?.dataUrl,
     [wallpapers, mainWallpaperId]
@@ -759,31 +899,34 @@ export default function App() {
     </div>
   ) : null;
 
+  const tabbar = (
+    <nav className="tabbar">
+      <button className={`tab-btn ${page === 'home' ? 'on' : ''}`} onClick={() => setPage('home')}>
+        <span className="tab-icon">🏠</span>
+        <span>主界面</span>
+      </button>
+      <button className={`tab-btn ${page === 'mine' ? 'on' : ''}`} onClick={() => setPage('mine')}>
+        <span className="tab-icon">👤</span>
+        <span>我的</span>
+      </button>
+    </nav>
+  );
+
   return (
     <div className="app">
       {page === 'home' && (
         <div className="page home-page">
           {mainBg && <div className="home-bg" style={{ backgroundImage: `url(${mainBg})` }} />}
           <div className="page-scroll home-scroll">
-            <div className="home-head">
-              <div className="brand">
-                <span className="brand-whale">🐋</span>
-                <span>鲸喜</span>
-              </div>
-              <button className="icon-btn" onClick={() => setPage('settings')} aria-label="设置">
-                ⚙
-              </button>
-            </div>
-
             <div className="home-hero">
-              <h1>鲸喜</h1>
+              <div className="hero-mark">鲸喜</div>
               <p>和游游的每一句，都是小小鲸喜</p>
             </div>
 
             <div className="contact-card" onClick={() => setPage('chat')}>
-              <img className="avatar lg" src={activeContact.avatar} alt={activeContact.name} />
+              <img className="avatar lg" src={profile.contactAvatar} alt={profile.contactName} />
               <div className="contact-main">
-                <div className="contact-name">{activeContact.name}</div>
+                <div className="contact-name">{profile.contactName}</div>
                 <div className="contact-sub">
                   <span className={`status-dot ${connected ? 'on' : ''}`} />
                   {connected ? statusText : statusText}
@@ -796,6 +939,7 @@ export default function App() {
               在线：{connected ? '在' : '不在'} · 提醒：{reminders.length} 条
             </div>
           </div>
+          {tabbar}
         </div>
       )}
 
@@ -806,9 +950,9 @@ export default function App() {
             <button className="icon-btn" onClick={() => setPage('home')} aria-label="返回">
               ‹
             </button>
-            <img className="avatar md" src={activeContact.avatar} alt={activeContact.name} />
+            <img className="avatar md" src={profile.contactAvatar} alt={profile.contactName} />
             <div className="chat-title">
-              <div className="chat-name">{activeContact.name}</div>
+              <div className="chat-name">{profile.contactName}</div>
               <div className="chat-status">
                 <span className={`status-dot ${connected ? 'on' : ''}`} />
                 {statusText}
@@ -821,30 +965,55 @@ export default function App() {
               <div key={m.id} className={`msg-row ${m.from === 'me' ? 'me' : ''}`}>
                 <img
                   className="avatar sm"
-                  src={m.from === 'me' ? MY_AVATAR : activeContact.avatar}
-                  alt={m.from === 'me' ? '我' : activeContact.name}
+                  src={m.from === 'me' ? profile.myAvatar : profile.contactAvatar}
+                  alt={m.from === 'me' ? profile.myName : profile.contactName}
                 />
                 <div className="msg-col">
-                  {m.kind === 'text' && <div className="bubble">{m.text}</div>}
-                  {m.kind === 'image' && m.dataUrl && (
-                    <div className="bubble image">
-                      <img src={m.dataUrl} alt="图片" />
-                    </div>
-                  )}
-                  {m.kind === 'audio' && m.dataUrl && (
-                    <div className="bubble audio">
-                      <audio controls src={m.dataUrl} />
-                    </div>
-                  )}
-                  {m.kind === 'file' && m.dataUrl && (
-                    <div className="bubble file">
-                      {m.mimeType?.startsWith('video/') && <video controls src={m.dataUrl} />}
-                      {m.mimeType?.startsWith('audio/') && <audio controls src={m.dataUrl} />}
-                      <a href={m.dataUrl} download={m.fileName || 'file'}>
-                        📎 {m.fileName || '文件'}（点击下载）
-                      </a>
-                    </div>
-                  )}
+                  <div
+                    className="bubble-wrap"
+                    onPointerDown={(e) => startLP(e, m)}
+                    onPointerMove={moveLP}
+                    onPointerUp={cancelLP}
+                    onPointerCancel={cancelLP}
+                    onPointerLeave={cancelLP}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setActionMsg(m);
+                    }}
+                  >
+                    {m.quote && (
+                      <div className="quote-block">
+                        <span className="quote-who">{m.quote.name}</span>
+                        <span className="quote-text">{m.quote.text}</span>
+                      </div>
+                    )}
+                    {m.kind === 'text' && <div className="bubble">{m.text}</div>}
+                    {m.kind === 'image' && m.dataUrl && (
+                      <div
+                        className="bubble image"
+                        onClick={() => {
+                          if (!lpFiredRef.current) setViewImg(m);
+                          lpFiredRef.current = false;
+                        }}
+                      >
+                        <img src={m.dataUrl} alt="图片" />
+                      </div>
+                    )}
+                    {m.kind === 'audio' && m.dataUrl && (
+                      <div className="bubble audio">
+                        <audio controls src={m.dataUrl} />
+                      </div>
+                    )}
+                    {m.kind === 'file' && m.dataUrl && (
+                      <div className="bubble file">
+                        {m.mimeType?.startsWith('video/') && <video controls src={m.dataUrl} />}
+                        {m.mimeType?.startsWith('audio/') && <audio controls src={m.dataUrl} />}
+                        <a href={m.dataUrl} download={m.fileName || 'file'}>
+                          📎 {m.fileName || '文件'}（点击下载）
+                        </a>
+                      </div>
+                    )}
+                  </div>
                   <div className="msg-time">
                     {fmtTime(m.ts)}
                     {m.status === 'sending' ? ' · 发送中' : m.status === 'failed' ? ' · 失败' : ''}
@@ -854,65 +1023,161 @@ export default function App() {
             ))}
             {typing && (
               <div className="msg-row">
-                <img className="avatar sm" src={activeContact.avatar} alt={activeContact.name} />
+                <img className="avatar sm" src={profile.contactAvatar} alt={profile.contactName} />
                 <div className="typing-bubble">游游正在打字…</div>
               </div>
             )}
           </div>
 
-          <div className="composer">
-            <button className="tool-btn" onClick={() => imageRef.current?.click()} aria-label="发图片">
-              <img className="tool-icon-img" src={iconImage} alt="" />
-            </button>
-            <input
-              ref={imageRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) sendImage(f);
-                e.target.value = '';
-              }}
-            />
-            <button className="tool-btn" onClick={() => fileRef.current?.click()} aria-label="发文件">
-              📎
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) sendFile(f);
-                e.target.value = '';
-              }}
-            />
-            <button
-              className={`tool-btn ${recording ? 'rec' : ''}`}
-              onClick={recording ? stopRecording : startRecording}
-              aria-label="语音"
-            >
-              {recording ? '■' : '🎤'}
-            </button>
-            <input
-              className="chat-input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && sendText()}
-              placeholder={connected ? '说点什么…' : '离线暂存…'}
-            />
-            <button className="send-btn" onClick={sendText}>
-              发送
-            </button>
+          <div className="composer-area">
+            {quoteMsg && (
+              <div className="quote-bar">
+                <div className="quote-bar-text">
+                  <span className="quote-who">
+                    {quoteMsg.from === 'me' ? profile.myName : profile.contactName}
+                  </span>
+                  <span className="quote-preview">{quotePreview(quoteMsg)}</span>
+                </div>
+                <button className="quote-cancel" onClick={() => setQuoteMsg(null)} aria-label="取消引用">
+                  ✕
+                </button>
+              </div>
+            )}
+            <div className="composer">
+              <button className="tool-btn" onClick={() => imageRef.current?.click()} aria-label="发图片">
+                <img className="tool-icon-img" src={iconImage} alt="" />
+              </button>
+              <input
+                ref={imageRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) sendImage(f);
+                  e.target.value = '';
+                }}
+              />
+              <button className="tool-btn" onClick={() => fileRef.current?.click()} aria-label="发文件">
+                <img className="tool-icon-img" src={iconFile} alt="" />
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) sendFile(f);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                className={`tool-btn ${recording ? 'rec' : ''}`}
+                onClick={recording ? stopRecording : startRecording}
+                aria-label="语音"
+              >
+                {recording ? '■' : <img className="tool-icon-img" src={iconMic} alt="" />}
+              </button>
+              <input
+                className="chat-input"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendText()}
+                placeholder={connected ? '说点什么…' : '离线暂存…'}
+              />
+              <button className="send-btn" onClick={sendText}>
+                发送
+              </button>
+            </div>
           </div>
+        </div>
+      )}
+
+      {page === 'mine' && (
+        <div className="page mine-page">
+          <div className="page-scroll">
+            <div className="mine-hero">
+              <h2>我的</h2>
+              <p>换个头像和名字吧</p>
+            </div>
+            <div className="card">
+              <div className="card-title">👤 我的资料</div>
+              <div className="profile-row">
+                <img className="avatar xl" src={profile.myAvatar} alt="我" />
+                <button className="btn small" onClick={() => avatarRef.current?.click()}>
+                  换头像
+                </button>
+                <input
+                  ref={avatarRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setAvatarFromFile(f, 'myAvatar');
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+              <div className="field">
+                <span>我的名字</span>
+                <input
+                  className="text-input"
+                  value={profile.myName}
+                  maxLength={12}
+                  onChange={(e) => setProfile({ ...profile, myName: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-title">🐋 游游的资料</div>
+              <div className="profile-row">
+                <img className="avatar xl" src={profile.contactAvatar} alt="游游" />
+                <button className="btn small" onClick={() => contactAvatarRef.current?.click()}>
+                  换头像
+                </button>
+                <input
+                  ref={contactAvatarRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setAvatarFromFile(f, 'contactAvatar');
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+              <div className="field">
+                <span>游游的名字</span>
+                <input
+                  className="text-input"
+                  value={profile.contactName}
+                  maxLength={12}
+                  onChange={(e) => setProfile({ ...profile, contactName: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <button className="btn block primary" onClick={saveProfile}>
+              保存资料
+            </button>
+
+            <div className="card" style={{ marginTop: 12 }}>
+              <button className="btn block ghost" onClick={() => setPage('settings')}>
+                去设置（通知 / 手机操控 / 壁纸）
+              </button>
+            </div>
+          </div>
+          {tabbar}
         </div>
       )}
 
       {page === 'settings' && (
         <div className="page settings-page">
           <div className="topbar">
-            <button className="icon-btn" onClick={() => setPage('home')} aria-label="返回">
+            <button className="icon-btn" onClick={() => setPage('mine')} aria-label="返回">
               ‹
             </button>
             <div className="topbar-title">设置</div>
@@ -942,25 +1207,6 @@ export default function App() {
                   {reminders.map((r) => `${new Date(r.at).toLocaleString()} ${r.text}`).join('；')}
                 </div>
               )}
-            </div>
-
-            <div className="card">
-              <div className="card-title">💬 主动消息</div>
-              <div className="row">
-                <span>游游主动来找你</span>
-                <button className="btn small" onClick={togglePause}>
-                  {proactivePaused ? '恢复' : '暂停'}
-                </button>
-              </div>
-              <div className="row">
-                <span>每日花费限额</span>
-                <input
-                  className="num-input"
-                  type="number"
-                  value={dailyLimit}
-                  onChange={(e) => setDailyLimit(Number(e.target.value))}
-                />
-              </div>
             </div>
 
             <div className="card">
@@ -1049,6 +1295,73 @@ export default function App() {
       )}
 
       {cropModal}
+
+      {viewImg && viewImg.dataUrl && (
+        <div className="viewer-mask" onClick={() => setViewImg(null)}>
+          <div className="viewer-close">✕</div>
+          <img
+            className="viewer-img"
+            src={viewImg.dataUrl}
+            alt="图片"
+            draggable={false}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => startLP(e, viewImg)}
+            onPointerMove={moveLP}
+            onPointerUp={cancelLP}
+            onPointerCancel={cancelLP}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setActionMsg(viewImg);
+            }}
+          />
+          <div className="viewer-hint">长按图片保存 · 点空白关闭</div>
+        </div>
+      )}
+
+      {actionMsg && (
+        <div className="sheet-mask" onClick={() => setActionMsg(null)}>
+          <div className="action-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="action-title">
+              {actionMsg.from === 'me' ? profile.myName : profile.contactName} · {fmtTime(actionMsg.ts)}
+            </div>
+            {actionMsg.kind === 'image' && actionMsg.dataUrl && (
+              <button
+                className="sheet-btn"
+                onClick={() => {
+                  setViewImg(actionMsg);
+                  setActionMsg(null);
+                }}
+              >
+                查看图片
+              </button>
+            )}
+            <button
+              className="sheet-btn"
+              onClick={() => {
+                setQuoteMsg(actionMsg);
+                setActionMsg(null);
+              }}
+            >
+              引用
+            </button>
+            {(actionMsg.kind === 'text' || actionMsg.kind === 'image' || actionMsg.kind === 'file') && (
+              <button className="sheet-btn" onClick={() => copyMsg(actionMsg)}>
+                复制
+              </button>
+            )}
+            {(actionMsg.kind === 'image' || actionMsg.kind === 'file') && actionMsg.dataUrl && (
+              <button className="sheet-btn" onClick={() => saveMedia(actionMsg)}>
+                {actionMsg.kind === 'image' ? '保存图片' : '保存文件'}
+              </button>
+            )}
+            <button className="sheet-btn cancel" onClick={() => setActionMsg(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
