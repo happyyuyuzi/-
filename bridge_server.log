@@ -6992,3 +6992,7 @@ ComfyUI 只画人物，我出图后用 Python 把「鱼游游」、yuyou
 [bridge] listening ws://0.0.0.0:9000
 [bridge] phone control http://127.0.0.1:9001
 [ws] connected role=native total= 1
+[watch] 主动消息: 鲸喜 1.0.12 已经改好了，这是下载链接：
+https://github.com/happyyuyuzi/-/rel
+[ws] connected role=app total= 2
+[user] text: 对了，每次遇见.换行的习惯要改，你等我发个图你就知道我在说什么了

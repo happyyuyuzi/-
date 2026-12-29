@@ -427,10 +427,20 @@ async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_p
         _active_requests -= 1
 
 
+_URL_RE = re.compile(r'https?://[^\s，。！？、；）】》]+')
+
+
 def split_into_segments(text: str) -> list[str]:
     if not text:
         return []
-    parts = re.split(r'(?<=[。！？.!?\n])', text)
+    protected: list[str] = []
+
+    def _stash(m):
+        protected.append(m.group(0))
+        return f"\x00{len(protected) - 1}\x00"
+
+    t = _URL_RE.sub(_stash, text)
+    parts = re.split(r'(?<=[。！？!?\n])', t)
     segments = [p.strip() for p in parts if p.strip()]
     result = []
     for seg in segments:
@@ -439,7 +449,11 @@ def split_into_segments(text: str) -> list[str]:
             result.extend([s.strip() for s in sub if s.strip()])
         else:
             result.append(seg)
-    return result
+
+    def _restore(s: str) -> str:
+        return re.sub(r"\x00(\d+)\x00", lambda m: protected[int(m.group(1))], s)
+
+    return [_restore(s) for s in result if _restore(s).strip()]
 
 
 async def build_segment_payloads(full_reply: str, proactive: bool = False):
