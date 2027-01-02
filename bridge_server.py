@@ -345,6 +345,8 @@ async def ask_dafeiyu_session(client, base_url, cookie, content) -> str:
 
 
 _last_audio_path = None
+_call_frame_path = None
+_call_frame_at = 0.0
 
 
 async def synthesize_edge(text: str):
@@ -411,7 +413,7 @@ def extract_voice_tag(text: str):
     return clean, want
 
 
-async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None) -> str:
+async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None, force_voice: bool = False) -> str:
     global _last_audio_path, _active_requests
     _last_audio_path = None
     _active_requests += 1
@@ -459,7 +461,7 @@ async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_p
                 return ""
             reply = await ask_dafeiyu_session(client, base_url, cookie, content)
             reply, want_voice = extract_voice_tag(reply or "")
-            if reply and want_voice:
+            if reply and (want_voice or force_voice):
                 _last_audio_path = await synthesize_breeze(reply)
             return reply or "……"
     finally:
@@ -704,7 +706,7 @@ async def _expand_reply_parts(text: str) -> list[tuple[str, str]]:
 
 
 async def handle_client(ws):
-    global last_user_time, proactive_paused
+    global last_user_time, proactive_paused, _call_frame_path, _call_frame_at
     try:
         auth_msg = await asyncio.wait_for(ws.recv(), timeout=10)
         auth_data = json.loads(auth_msg)
@@ -804,6 +806,77 @@ async def handle_client(ws):
                 reply = await call_dafeiyu(quote_prefix(data), audio_path=path)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
+
+            elif msg_type == "call_frame":
+                data_url = data.get("data", "")
+                if "," in data_url:
+                    data_url = data_url.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(data_url)
+                except Exception:
+                    continue
+                if len(raw_bytes) > 6 * 1024 * 1024:
+                    continue
+                try:
+                    path = os.path.join(UPLOAD_DIR, "call_latest.jpg")
+                    with open(path, "wb") as f:
+                        f.write(raw_bytes)
+                    _call_frame_path = path
+                    _call_frame_at = time.time()
+                except Exception:
+                    pass
+                continue
+
+            elif msg_type == "call_audio":
+                last_user_time = asyncio.get_running_loop().time()
+                data_url = data.get("data", "")
+                if "," in data_url:
+                    data_url = data_url.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(data_url)
+                except Exception:
+                    continue
+                fname = f"{uuid.uuid4().hex}.webm"
+                path = os.path.join(UPLOAD_DIR, fname)
+                with open(path, "wb") as f:
+                    f.write(raw_bytes)
+                try:
+                    await ws.send(json.dumps({"type": "call_status", "status": "thinking"}))
+                except Exception:
+                    pass
+                frame = _call_frame_path
+                if not frame or not os.path.isfile(frame) or time.time() - _call_frame_at > 30:
+                    frame = None
+                try:
+                    reply = await call_dafeiyu(
+                        "（视频通话中，爸爸正对着手机镜头说话，画面里是他此刻的样子）",
+                        image_path=frame, audio_path=path, force_voice=True,
+                    )
+                except Exception as exc:
+                    print("[call] 出错:", exc)
+                    try:
+                        await ws.send(json.dumps({"type": "call_status", "status": "live"}))
+                        await ws.send(json.dumps({"type": "message", "from": "dafeiyu", "text": "通话这边卡了一下，你再按住说一次嘛"}, ensure_ascii=False))
+                    except Exception:
+                        pass
+                    continue
+                try:
+                    await ws.send(json.dumps({"type": "call_reply", "text": reply}, ensure_ascii=False))
+                except Exception:
+                    pass
+                audio_path = _last_audio_path
+                if audio_path and os.path.isfile(audio_path):
+                    try:
+                        with open(audio_path, "rb") as f:
+                            b64 = base64.b64encode(f.read()).decode()
+                        await ws.send(json.dumps({"type": "call_tts", "data": b64, "id": "srv-" + uuid.uuid4().hex}, ensure_ascii=False))
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        await ws.send(json.dumps({"type": "call_status", "status": "live"}))
+                    except Exception:
+                        pass
 
             elif msg_type == "file":
                 last_user_time = asyncio.get_running_loop().time()

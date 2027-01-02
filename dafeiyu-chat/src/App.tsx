@@ -130,6 +130,9 @@ export default function App() {
   const [bubbleTheme, setBubbleTheme] = useState<BubbleTheme>('default');
   const [videoCall, setVideoCall] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
+  const [callStatus, setCallStatus] = useState<'connecting' | 'live' | 'listening' | 'thinking' | 'speaking'>('connecting');
+  const [callText, setCallText] = useState('');
+  const [callTalking, setCallTalking] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | null>(null);
@@ -149,6 +152,12 @@ export default function App() {
   const chunksRef = useRef<Blob[]>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const videoStreamRef = useRef<MediaStream | null>(null);
+  const callFrameTimerRef = useRef<number | null>(null);
+  const callRecorderRef = useRef<MediaRecorder | null>(null);
+  const callChunksRef = useRef<Blob[]>([]);
+  const callMicStreamRef = useRef<MediaStream | null>(null);
+  const callHoldRef = useRef(false);
+  const callAudioRef = useRef<HTMLAudioElement | null>(null);
   const videoCaptureRef = useRef<HTMLInputElement>(null);
   const cropImgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
@@ -352,6 +361,17 @@ export default function App() {
     }
   }, [videoCall, videoReady]);
 
+  useEffect(() => {
+    if (!videoCall || !videoReady) return;
+    sendCallFrame();
+    const timer = window.setInterval(() => sendCallFrame(), 1600);
+    callFrameTimerRef.current = timer;
+    return () => {
+      window.clearInterval(timer);
+      if (callFrameTimerRef.current === timer) callFrameTimerRef.current = null;
+    };
+  }, [videoCall, videoReady]);
+
   async function ensureNotifications() {
     try {
       const perm = await LocalNotifications.checkPermissions();
@@ -452,6 +472,23 @@ export default function App() {
             await addReminder(data.at, data.text, data.title);
           } else if (data.type === 'typing') {
             setTyping(true);
+          } else if (data.type === 'call_status') {
+            if (data.status === 'thinking') setCallStatus('thinking');
+            else if (data.status === 'listening') setCallStatus('listening');
+            else setCallStatus('live');
+          } else if (data.type === 'call_reply') {
+            setCallText(String(data.text || ''));
+            setCallStatus('speaking');
+          } else if (data.type === 'call_tts') {
+            try {
+              callAudioRef.current?.pause();
+              const audio = new Audio('data:audio/mpeg;base64,' + data.data);
+              callAudioRef.current = audio;
+              audio.onplay = () => setCallStatus('speaking');
+              audio.onended = () => setCallStatus((s) => (s === 'speaking' ? 'live' : s));
+              audio.onerror = () => setCallStatus('live');
+              audio.play().catch(() => {});
+            } catch {}
           } else if (data.type === 'phone_action') {
             const sendReply = (payload: Record<string, unknown>) => {
               try {
@@ -632,20 +669,98 @@ export default function App() {
   async function openVideoCall() {
     setVideoCall(true);
     setVideoReady(false);
+    setCallStatus('connecting');
+    setCallText('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
       videoStreamRef.current = stream;
       setVideoReady(true);
+      setCallStatus('live');
     } catch (e) {
       pushDiag(`视频通话相机失败: ${String(e)}`);
     }
   }
 
   function closeVideoCall() {
+    if (callFrameTimerRef.current) {
+      window.clearInterval(callFrameTimerRef.current);
+      callFrameTimerRef.current = null;
+    }
+    callHoldRef.current = false;
+    try { callRecorderRef.current?.stop(); } catch {}
+    callRecorderRef.current = null;
+    callMicStreamRef.current?.getTracks().forEach((t) => t.stop());
+    callMicStreamRef.current = null;
+    try { callAudioRef.current?.pause(); } catch {}
+    callAudioRef.current = null;
     videoStreamRef.current?.getTracks().forEach((t) => t.stop());
     videoStreamRef.current = null;
     setVideoCall(false);
     setVideoReady(false);
+    setCallTalking(false);
+    setCallStatus('connecting');
+    setCallText('');
+  }
+
+  function sendCallFrame() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    const w = Math.min(640, v.videoWidth);
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = Math.round((w * v.videoHeight) / v.videoWidth);
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(v, 0, 0, cv.width, cv.height);
+    const dataUrl = cv.toDataURL('image/jpeg', 0.55);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'call_frame', data: dataUrl }));
+    }
+  }
+
+  async function startCallTalk() {
+    if (callHoldRef.current) return;
+    callHoldRef.current = true;
+    if (callRecorderRef.current) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      callMicStreamRef.current = stream;
+      const mr = new MediaRecorder(stream);
+      callChunksRef.current = [];
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) callChunksRef.current.push(e.data); };
+      mr.onstop = async () => {
+        const blob = new Blob(callChunksRef.current, { type: 'audio/webm' });
+        stream.getTracks().forEach((t) => t.stop());
+        if (callMicStreamRef.current === stream) callMicStreamRef.current = null;
+        if (callRecorderRef.current === mr) callRecorderRef.current = null;
+        setCallTalking(false);
+        if (blob.size < 800) { setCallStatus('live'); return; }
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'call_audio', data: reader.result }));
+            setCallStatus('thinking');
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      mr.start();
+      callRecorderRef.current = mr;
+      setCallTalking(true);
+      setCallStatus('listening');
+      if (!callHoldRef.current) {
+        try { mr.stop(); } catch {}
+      }
+    } catch (e) {
+      callHoldRef.current = false;
+      pushDiag(`通话麦克风失败: ${String(e)}`);
+      showToast('麦克风没打开');
+    }
+  }
+
+  function stopCallTalk() {
+    callHoldRef.current = false;
+    try { callRecorderRef.current?.stop(); } catch {}
   }
 
   async function sendVideoFrame() {
@@ -1438,12 +1553,24 @@ export default function App() {
             )}
             <div className="video-call-pip">
               <img src={profile.contactAvatar} alt={profile.contactName} />
-              <span>{profile.contactName}在看你</span>
+              <span>
+                {profile.contactName} · {callStatus === 'connecting' ? '连接中…' : callStatus === 'listening' ? '在听你说' : callStatus === 'thinking' ? '在想…' : callStatus === 'speaking' ? '在说话' : '在线'}
+              </span>
             </div>
+            {callText && <div className="video-call-caption">{callText}</div>}
           </div>
           <div className="video-call-actions">
-            <button className="video-call-btn" onClick={sendVideoFrame}>
+            <button className="video-call-btn ghost" onClick={sendVideoFrame}>
               拍给游游看
+            </button>
+            <button
+              className={`video-call-btn talk${callTalking ? ' active' : ''}`}
+              onPointerDown={(e) => { e.preventDefault(); void startCallTalk(); }}
+              onPointerUp={(e) => { e.preventDefault(); stopCallTalk(); }}
+              onPointerCancel={stopCallTalk}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {callTalking ? '松开发送…' : '按住说话'}
             </button>
             <button className="video-call-btn ghost" onClick={closeVideoCall}>
               挂断
