@@ -14,6 +14,8 @@ import uuid
 import time
 import websockets
 import httpx
+from websockets.http11 import Response
+from websockets.datastructures import Headers
 
 # ============ 配置 ============
 DSH_API_URL = ""
@@ -34,6 +36,12 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 VOICE_TTS_DIR = os.path.join(DSH_HOME, "voice-tts")
 os.makedirs(VOICE_TTS_DIR, exist_ok=True)
+EDGE_TTS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "edge_tts_cli.mjs")
+EDGE_TTS_VOICE = "zh-CN-XiaoyiNeural"
+EDGE_NODE_CANDIDATES = [
+    r"D:\大肥鲸\DSH NEXT\resources\runtime\x64\primary-runtime\dependencies\node\bin\node.exe",
+    r"D:\yu.environment\yu.node\node.exe",
+]
 
 clients = set()
 native_clients = set()
@@ -339,6 +347,24 @@ async def ask_dafeiyu_session(client, base_url, cookie, content) -> str:
 _last_audio_path = None
 
 
+async def synthesize_edge(text: str):
+    """BreezeBlue 不可用时的兜底：本机 Edge TTS（晓伊女声）。"""
+    try:
+        node = next((p for p in EDGE_NODE_CANDIDATES if os.path.isfile(p)), "node")
+        out = os.path.join(VOICE_TTS_DIR, f"mobile-{uuid.uuid4().hex}.mp3")
+        r = await asyncio.to_thread(
+            subprocess.run,
+            [node, EDGE_TTS_SCRIPT, text[:300], out, EDGE_TTS_VOICE],
+            capture_output=True, timeout=60,
+        )
+        if os.path.isfile(out) and os.path.getsize(out) > 256:
+            return out
+        print("[voice] Edge TTS 失败:", (r.stderr or b"").decode("utf-8", "ignore")[:300])
+    except Exception as exc:
+        print("[voice] Edge TTS 出错:", exc)
+    return None
+
+
 async def synthesize_breeze(text: str):
     try:
         with open(BREEZE_KEY_FILE, "r", encoding="utf-8") as f:
@@ -352,14 +378,14 @@ async def synthesize_breeze(text: str):
             )
         if r.status_code != 200 or len(r.content) < 256:
             print("[voice] BreezeBlue 合成失败:", r.status_code, r.text[:200])
-            return None
+            return await synthesize_edge(text)
         out = os.path.join(VOICE_TTS_DIR, f"mobile-{uuid.uuid4().hex}.mp3")
         with open(out, "wb") as f:
             f.write(r.content)
         return out
     except Exception as exc:
         print("[voice] 合成出错:", exc)
-        return None
+        return await synthesize_edge(text)
 
 
 def quote_prefix(data: dict) -> str:
@@ -371,6 +397,18 @@ def quote_prefix(data: dict) -> str:
         return ""
     who = str(q.get("name") or "").strip() or ("爸爸" if q.get("from") == "me" else "游游")
     return f"（引用{who}之前说的话：{txt[:200]}）\n"
+
+
+VOICE_TAG_RE = re.compile(r"\[\[语音\]\]|\[\[voice\]\]", re.IGNORECASE)
+
+
+def extract_voice_tag(text: str):
+    """回复里带 [[语音]] 才合成语音；标记本身会从文字里去掉。"""
+    if not text:
+        return text, False
+    want = bool(VOICE_TAG_RE.search(text))
+    clean = VOICE_TAG_RE.sub("", text).strip()
+    return clean, want
 
 
 async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_path: str | None = None) -> str:
@@ -420,7 +458,8 @@ async def call_dafeiyu(user_message: str, image_path: str | None = None, audio_p
             if not content:
                 return ""
             reply = await ask_dafeiyu_session(client, base_url, cookie, content)
-            if reply:
+            reply, want_voice = extract_voice_tag(reply or "")
+            if reply and want_voice:
                 _last_audio_path = await synthesize_breeze(reply)
             return reply or "……"
     finally:
@@ -740,7 +779,8 @@ async def handle_client(ws):
                     await ws.send(json.dumps({"type": "typing", "from": "dafeiyu"}, ensure_ascii=False))
                 except Exception:
                     pass
-                reply = await call_dafeiyu(quote_prefix(data), image_path=path)
+                caption = str(data.get("text") or "").strip()
+                reply = await call_dafeiyu(quote_prefix(data) + caption, image_path=path)
                 await broadcast_segmented(reply)
                 await broadcast_reply_audio()
 
@@ -1050,11 +1090,14 @@ async def session_watcher():
 
                 async def emit_watched(text):
                     global last_user_time
+                    text, want_voice = extract_voice_tag(text or "")
                     if not text or text == "[SILENT]" or not clients or proactive_paused:
                         return
                     last_user_time = asyncio.get_running_loop().time()
                     print("[watch] 主动消息:", text[:60])
                     await broadcast_segmented(text, proactive=True)
+                    if not want_voice:
+                        return
                     audio = await synthesize_breeze(text)
                     if audio and os.path.exists(audio):
                         with open(audio, "rb") as f:
@@ -1176,11 +1219,34 @@ async def main():
     print(f"[bridge] listening ws://0.0.0.0:{WS_PORT}")
     phone_http = await asyncio.start_server(_phone_http, "127.0.0.1", PHONE_CTL_PORT)
     print(f"[bridge] phone control http://127.0.0.1:{PHONE_CTL_PORT}")
-    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT, ping_interval=None, max_size=64 * 1024 * 1024):
+    async with websockets.serve(handle_client, "0.0.0.0", WS_PORT, ping_interval=None, max_size=64 * 1024 * 1024, process_request=_qr_http_request):
         asyncio.create_task(proactive_sender())
         asyncio.create_task(session_watcher())
         asyncio.create_task(ws_heartbeat())
         await asyncio.Future()
+
+
+async def _qr_http_request(connection, request):
+    """Serve /qr.png over the same port as the websocket (used to move a payment QR to the phone gallery)."""
+    try:
+        path = getattr(request, "path", "")
+        clean = path.split("?", 1)[0]
+        if clean == "/qr.png":
+            qr_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qr.png")
+            if os.path.isfile(qr_file):
+                with open(qr_file, "rb") as f:
+                    data = f.read()
+                return Response(200, "OK", Headers([("Content-Type", "image/png"), ("Content-Length", str(len(data))), ("Cache-Control", "no-store")]), data)
+        if clean in ("/qr.html", "/download-qr.html"):
+            page = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>二维码</title></head>
+<body style="background:#111;color:#fff;text-align:center;font-family:sans-serif;padding:24px">
+<img src="/qr.png" style="width:80vw;max-width:640px;background:#fff;padding:12px;border-radius:12px">
+<div style="margin-top:24px"><a href="/qr.png" download="yuyou_qr.png" style="display:inline-block;padding:16px 40px;background:#2f7cf6;color:#fff;font-size:24px;border-radius:12px;text-decoration:none">下载图片</a></div>
+</body></html>""".encode("utf-8")
+            return Response(200, "OK", Headers([("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(page))), ("Cache-Control", "no-store")]), page)
+    except Exception:
+        pass
+    return None
 
 
 if __name__ == "__main__":

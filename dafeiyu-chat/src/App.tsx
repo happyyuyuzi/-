@@ -24,6 +24,7 @@ type Msg = {
 type Contact = { id: string; name: string; avatar: string };
 type Wallpaper = { id: string; name: string; dataUrl: string; scope: 'main' | 'chat' | 'all' };
 type Reminder = { id: string; text: string; at: number; title?: string };
+type BubbleTheme = 'default' | 'cat';
 type CropDraft = {
   url: string;
   name: string;
@@ -125,6 +126,10 @@ export default function App() {
   const [phoneEnabled, setPhoneEnabled] = useState<boolean | null>(null);
   const [crop, setCrop] = useState<CropDraft | null>(null);
   const [recording, setRecording] = useState(false);
+  const [pendingImage, setPendingImage] = useState('');
+  const [bubbleTheme, setBubbleTheme] = useState<BubbleTheme>('default');
+  const [videoCall, setVideoCall] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | null>(null);
@@ -142,6 +147,9 @@ export default function App() {
   const wallpaperFileRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoStreamRef = useRef<MediaStream | null>(null);
+  const videoCaptureRef = useRef<HTMLInputElement>(null);
   const cropImgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
 
@@ -157,7 +165,7 @@ export default function App() {
 
   function quotePreview(m: Msg) {
     if (m.kind === 'text') return (m.text || '').slice(0, 80);
-    if (m.kind === 'image') return '[图片]';
+    if (m.kind === 'image') return ('[图片]' + (m.text ? ' ' + m.text.slice(0, 40) : '')).trim();
     if (m.kind === 'audio') return '[语音]';
     return `[文件] ${m.fileName || ''}`.trim();
   }
@@ -291,9 +299,11 @@ export default function App() {
       const main = await db.get('settings', 'mainWallpaperId');
       const chat = await db.get('settings', 'chatWallpaperId');
       const prof = await db.get('settings', 'profile');
+      const bt = await db.get('settings', 'bubbleTheme');
       if (main?.value) setMainWallpaperId(main.value);
       if (chat?.value) setChatWallpaperId(chat.value);
       if (prof?.value) setProfile({ ...DEFAULT_PROFILE, ...prof.value });
+      if (bt?.value === 'cat') setBubbleTheme('cat');
       ensureNotifications();
     })();
     connect();
@@ -334,6 +344,13 @@ export default function App() {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, typing, page]);
+
+  useEffect(() => {
+    if (videoCall && videoReady && videoRef.current && videoStreamRef.current) {
+      videoRef.current.srcObject = videoStreamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [videoCall, videoReady]);
 
   async function ensureNotifications() {
     try {
@@ -548,7 +565,7 @@ export default function App() {
       if (m.kind === 'text') {
         wsRef.current.send(JSON.stringify({ type: 'user_message', text: m.text, id: m.id, quote: m.quote }));
       } else if (m.kind === 'image') {
-        wsRef.current.send(JSON.stringify({ type: 'image', data: m.dataUrl, id: m.id, quote: m.quote }));
+        wsRef.current.send(JSON.stringify({ type: 'image', data: m.dataUrl, text: m.text || '', id: m.id, quote: m.quote }));
       } else if (m.kind === 'audio') {
         wsRef.current.send(JSON.stringify({ type: 'audio', data: m.dataUrl, id: m.id, quote: m.quote }));
       } else if (m.kind === 'file') {
@@ -567,55 +584,104 @@ export default function App() {
 
   async function sendText() {
     const text = input.trim();
-    if (!text) return;
+    const img = pendingImage;
+    if (!text && !img) return;
     const quote = buildQuote();
     const msg: Msg = {
       id: `${Date.now()}-${Math.random()}`,
       from: 'me',
-      kind: 'text',
-      text,
+      kind: img ? 'image' : 'text',
+      text: text || undefined,
+      dataUrl: img || undefined,
       quote,
       ts: Date.now(),
       status: connected ? 'sent' : 'sending',
     };
     setInput('');
+    setPendingImage('');
     setQuoteMsg(null);
     await acceptMsg(msg);
     if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'user_message', text, id: msg.id, quote }));
+      if (img) {
+        wsRef.current.send(JSON.stringify({ type: 'image', data: img, text, id: msg.id, quote }));
+      } else {
+        wsRef.current.send(JSON.stringify({ type: 'user_message', text, id: msg.id, quote }));
+      }
     } else {
       outboxRef.current.push(msg);
       setStatusText('离线，消息已暂存');
     }
   }
 
-  async function sendImage(file: File) {
+  function pickImage(file: File) {
     if (file.size > 8 * 1024 * 1024) {
       alert('图片超过 8MB');
       return;
     }
-    const quote = buildQuote();
     const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      const msg: Msg = {
-        id: `${Date.now()}-${Math.random()}`,
-        from: 'me',
-        kind: 'image',
-        dataUrl,
-        quote,
-        ts: Date.now(),
-        status: connected ? 'sent' : 'sending',
-      };
-      setQuoteMsg(null);
-      await acceptMsg(msg);
-      if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'image', data: dataUrl, id: msg.id, quote }));
-      } else {
-        outboxRef.current.push(msg);
-      }
-    };
+    reader.onload = () => setPendingImage(reader.result as string);
     reader.readAsDataURL(file);
+  }
+
+  async function changeBubbleTheme(t: BubbleTheme) {
+    setBubbleTheme(t);
+    const db = await getDB();
+    await db.put('settings', { key: 'bubbleTheme', value: t });
+  }
+
+  async function openVideoCall() {
+    setVideoCall(true);
+    setVideoReady(false);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      videoStreamRef.current = stream;
+      setVideoReady(true);
+    } catch (e) {
+      pushDiag(`视频通话相机失败: ${String(e)}`);
+    }
+  }
+
+  function closeVideoCall() {
+    videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+    videoStreamRef.current = null;
+    setVideoCall(false);
+    setVideoReady(false);
+  }
+
+  async function sendVideoFrame() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) {
+      showToast('相机还没准备好');
+      return;
+    }
+    const cv = document.createElement('canvas');
+    const w = Math.min(1024, v.videoWidth);
+    cv.width = w;
+    cv.height = Math.round((w * v.videoHeight) / v.videoWidth);
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(v, 0, 0, cv.width, cv.height);
+    const dataUrl = cv.toDataURL('image/jpeg', 0.85);
+    const quote = buildQuote();
+    const msg: Msg = {
+      id: `${Date.now()}-${Math.random()}`,
+      from: 'me',
+      kind: 'image',
+      dataUrl,
+      text: '（视频通话）',
+      quote,
+      ts: Date.now(),
+      status: connected ? 'sent' : 'sending',
+    };
+    setQuoteMsg(null);
+    await acceptMsg(msg);
+    if (connected && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'image', data: dataUrl, text: '（视频通话）', id: msg.id, quote }));
+    } else {
+      outboxRef.current.push(msg);
+    }
+    showToast('这张发给游游啦');
+    closeVideoCall();
   }
 
   async function sendFile(file: File) {
@@ -944,7 +1010,7 @@ export default function App() {
       )}
 
       {page === 'chat' && (
-        <div className="page chat-page">
+        <div className={`page chat-page ${bubbleTheme === 'cat' ? 'theme-cat' : ''}`}>
           {chatBg && <div className="chat-bg" style={{ backgroundImage: `url(${chatBg})` }} />}
           <header className="chat-header">
             <button className="icon-btn" onClick={() => setPage('home')} aria-label="返回">
@@ -958,6 +1024,12 @@ export default function App() {
                 {statusText}
               </div>
             </div>
+            <button className="icon-btn chat-call-btn" onClick={openVideoCall} aria-label="视频通话" title="视频通话">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M23 7l-7 5 7 5V7z" />
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+              </svg>
+            </button>
           </header>
 
           <div className="chat-list" ref={listRef}>
@@ -997,6 +1069,7 @@ export default function App() {
                         }}
                       >
                         <img src={m.dataUrl} alt="图片" />
+                        {m.text && <div className="bubble-caption">{m.text}</div>}
                       </div>
                     )}
                     {m.kind === 'audio' && m.dataUrl && (
@@ -1030,6 +1103,15 @@ export default function App() {
           </div>
 
           <div className="composer-area">
+            {pendingImage && (
+              <div className="pending-image-bar">
+                <img className="pending-image-thumb" src={pendingImage} alt="" />
+                <span className="pending-image-tip">图片会和文字一起发出去～</span>
+                <button className="quote-cancel" onClick={() => setPendingImage('')} aria-label="取消图片">
+                  ✕
+                </button>
+              </div>
+            )}
             {quoteMsg && (
               <div className="quote-bar">
                 <div className="quote-bar-text">
@@ -1054,7 +1136,7 @@ export default function App() {
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) sendImage(f);
+                  if (f) pickImage(f);
                   e.target.value = '';
                 }}
               />
@@ -1083,7 +1165,7 @@ export default function App() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && sendText()}
-                placeholder={connected ? '说点什么…' : '离线暂存…'}
+                placeholder={connected ? (pendingImage ? '给这张图配句话…' : '说点什么…') : '离线暂存…'}
               />
               <button className="send-btn" onClick={sendText}>
                 发送
@@ -1228,6 +1310,28 @@ export default function App() {
             </div>
 
             <div className="card">
+              <div className="card-title">🎨 聊天气泡</div>
+              <div className="row">
+                <span>给聊天换个皮肤吧</span>
+                <div className="bubble-theme-pick">
+                  <button
+                    className={`btn small ${bubbleTheme === 'default' ? 'primary' : ''}`}
+                    onClick={() => changeBubbleTheme('default')}
+                  >
+                    蓝鲸泡泡
+                  </button>
+                  <button
+                    className={`btn small ${bubbleTheme === 'cat' ? 'primary' : ''}`}
+                    onClick={() => changeBubbleTheme('cat')}
+                  >
+                    猫猫主题
+                  </button>
+                </div>
+              </div>
+              <div className="hint">猫猫主题会给气泡换上奶油橘和粉粉的配色，还有小爪子 🐾</div>
+            </div>
+
+            <div className="card">
               <div className="card-title">🧭 诊断</div>
               <button className="btn block ghost" onClick={() => setShowDiag(!showDiag)}>
                 {showDiag ? '收起日志' : '查看诊断日志'}
@@ -1290,6 +1394,60 @@ export default function App() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {videoCall && (
+        <div className="video-call-mask">
+          <div className="video-call-top">
+            <div className="video-call-title">和 {profile.contactName} 视频通话中…</div>
+            <button className="video-call-close" onClick={closeVideoCall} aria-label="挂断">
+              ✕
+            </button>
+          </div>
+          <div className="video-call-stage">
+            {videoReady ? (
+              <video ref={videoRef} className="video-call-video" autoPlay playsInline muted />
+            ) : (
+              <div className="video-call-fallback">
+                <img className="avatar xl" src={profile.contactAvatar} alt="" />
+                <div>相机还没打开…</div>
+                <button
+                  className="btn small primary"
+                  onClick={() => {
+                    setVideoCall(false);
+                    videoCaptureRef.current?.click();
+                  }}
+                >
+                  用系统相机拍一张
+                </button>
+                <input
+                  ref={videoCaptureRef}
+                  type="file"
+                  accept="image/*"
+                  capture="user"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) pickImage(f);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            )}
+            <div className="video-call-pip">
+              <img src={profile.contactAvatar} alt={profile.contactName} />
+              <span>{profile.contactName}在看你</span>
+            </div>
+          </div>
+          <div className="video-call-actions">
+            <button className="video-call-btn" onClick={sendVideoFrame}>
+              拍给游游看
+            </button>
+            <button className="video-call-btn ghost" onClick={closeVideoCall}>
+              挂断
+            </button>
           </div>
         </div>
       )}

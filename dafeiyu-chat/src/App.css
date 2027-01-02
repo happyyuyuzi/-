@@ -1101,3 +1101,206 @@
   box-shadow: 0 6px 18px rgba(20, 40, 70, 0.25);
   pointer-events: none;
 }
+
+/* 图片配文字 */
+.bubble.image .bubble-caption {
+  margin-top: 4px;
+  padding: 2px 4px 4px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #26415e;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-row.me .bubble.image .bubble-caption {
+  color: #26415e;
+}
+
+/* 待发图片预览 */
+.pending-image-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 8px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 12px;
+}
+
+.pending-image-thumb {
+  width: 46px;
+  height: 46px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.pending-image-tip {
+  flex: 1;
+  font-size: 12.5px;
+  color: #6a8cae;
+}
+
+.bubble-theme-pick {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-call-btn {
+  margin-left: auto;
+  color: #4f8ed8;
+}
+
+/* 猫猫气泡主题 */
+.chat-page.theme-cat {
+  background: linear-gradient(180deg, #fff6ee 0%, #ffe9dc 100%);
+}
+
+.chat-page.theme-cat .bubble {
+  background: #fff6ea;
+  color: #6b4a35;
+  border: 1.5px solid #f2cda8;
+  border-radius: 20px;
+  box-shadow: 0 3px 10px rgba(200, 150, 120, 0.18);
+}
+
+.chat-page.theme-cat .bubble::before {
+  border-right-color: #f2cda8;
+}
+
+.chat-page.theme-cat .msg-row.me .bubble {
+  background: #ffd6e6;
+  color: #6b3b4d;
+  border-color: #f3aac3;
+}
+
+.chat-page.theme-cat .msg-row.me .bubble::before {
+  border-left-color: #f3aac3;
+}
+
+.chat-page.theme-cat .bubble.image {
+  background: #fff6ea;
+}
+
+.chat-page.theme-cat .bubble::after {
+  content: '🐾';
+  position: absolute;
+  right: 8px;
+  bottom: -3px;
+  font-size: 11px;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.chat-page.theme-cat .bubble.image::after {
+  display: none;
+}
+
+/* 视频通话 */
+.video-call-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: #0c1420;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+}
+
+.video-call-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 10px;
+}
+
+.video-call-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.video-call-close {
+  position: absolute;
+  right: 14px;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 16px;
+}
+
+.video-call-stage {
+  position: relative;
+  flex: 1;
+  margin: 0 12px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #111d2c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.video-call-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.video-call-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  color: #c6d8ea;
+}
+
+.video-call-pip {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 16px;
+  background: rgba(10, 20, 30, 0.55);
+  font-size: 12px;
+}
+
+.video-call-pip img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.video-call-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  padding: 14px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+}
+
+.video-call-btn {
+  border: none;
+  border-radius: 22px;
+  padding: 10px 22px;
+  background: #5a9df0;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.video-call-btn.ghost {
+  background: rgba(255, 255, 255, 0.16);
+}
